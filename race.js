@@ -1,0 +1,267 @@
+import { randomUUID, randomInt } from "node:crypto";
+export const names = [
+  "Red Rocket",
+  "Blue Blizzard",
+  "Green Elf",
+  "Golden Star",
+  "Purple Magic",
+  "Orange Flame",
+  "Pink Candy",
+  "Snow Knight",
+];
+export const points = [100, 80, 60, 50, 40, 30, 20, 10];
+function ensure(ok, msg) {
+  if (!ok) throw Error(msg);
+}
+export function create(capacity, teamCount) {
+  ensure(
+    Number.isInteger(capacity) && capacity >= 1 && capacity <= 80,
+    "ระบุจำนวนผู้เล่น 1–80 คน",
+  );
+  ensure(
+    Number.isInteger(teamCount) &&
+      teamCount >= Math.min(capacity, 2) &&
+      teamCount <= Math.min(capacity, 8) &&
+      teamCount * 10 >= capacity,
+    "เลือกจำนวนทีมให้พอดี สูงสุด 10 คนต่อทีม",
+  );
+  return {
+    id: randomUUID(),
+    code: String(randomInt(100000, 1000000)),
+    capacity,
+    phase: "lobby",
+    round: 0,
+    players: [],
+    results: [],
+    teams: names
+      .slice(0, teamCount)
+      .map((name, i) => ({ i, name, score: 0, d: 0, count: 0 })),
+  };
+}
+export function join(g, key, name) {
+  const existing = g.players.find((p) => p.key === key);
+  if (existing) return existing;
+  ensure(g.phase === "lobby", "ห้องนี้เริ่มแข่งขันแล้ว");
+  ensure(g.players.length < g.capacity, "ห้องเต็มแล้ว");
+  const min = Math.min(...g.teams.map((t) => t.count));
+  const options = g.teams.filter((t) => t.count === min);
+  const t = options[randomInt(options.length)];
+  const label = String(name || "")
+    .replace(/[^\p{L}\p{N}\p{M} ._-]/gu, "")
+    .trim()
+    .slice(0, 18);
+  ensure(label, "กรอกชื่อเล่นก่อนเข้าห้อง");
+  t.count++;
+  const p = {
+    key,
+    name: label,
+    id: randomUUID(),
+    team: t.i,
+    total: 0,
+    penalties: 0,
+  };
+  g.players.push(p);
+  return p;
+}
+export function remove(g, id) {
+  ensure(g.phase === "lobby", "ปรับผู้เล่นได้ก่อนแข่งเท่านั้น");
+  const p = g.players.find((x) => x.id === id);
+  ensure(p, "ไม่พบผู้เล่น");
+  g.teams[p.team].count--;
+  g.players = g.players.filter((x) => x !== p);
+}
+export function start(g, practice = false) {
+  ensure(
+    g.phase === "lobby" || (g.phase === "results" && g.round < 3 && !practice),
+    "ยังเริ่มรอบใหม่ไม่ได้",
+  );
+  ensure(
+    g.players.length > 0 && (practice || g.players.length === g.capacity),
+    "รอผู้เล่นให้ครบ หรือปรับจำนวนก่อนเริ่ม",
+  );
+  if (!practice) g.round++;
+  Object.assign(g, {
+    phase: "race",
+    run: randomUUID(),
+    elapsed: -3000,
+    signal: "ready",
+    from: -3000,
+    until: 0,
+    target: [200, 800, 1000, 1200][g.round],
+    limit: practice ? 15000 : 120000,
+    manual: null,
+    sequence: 0,
+  });
+  for (const t of g.teams)
+    Object.assign(t, {
+      d: 0,
+      finish: null,
+      gift: 0,
+      won: false,
+      rank: 0,
+      earned: 0,
+    });
+  for (const p of g.players)
+    Object.assign(p, {
+      seq: 0,
+      taps: 0,
+      recent: [],
+      frozen: 0,
+      penalty: false,
+    });
+}
+export function pause(g) {
+  ensure(["race", "paused"].includes(g.phase), "ยังไม่มีการแข่งขัน");
+  g.phase = g.phase === "race" ? "paused" : "race";
+}
+function schedule(g) {
+  const x = g.elapsed;
+  if (x < 0) return ["ready", 0];
+  if (g.round === 0)
+    return x < 5000
+      ? ["go", 5000]
+      : x < 6000
+        ? ["warn", 6000]
+        : x < 9000
+          ? ["red", 9000]
+          : ["turbo", 15000];
+  if (g.round === 3 && x >= 105000) return ["turbo", 120000];
+  const cycle = Math.floor(x / 30000) * 30000;
+  const events = [
+    [8000, "go"],
+    [9000, "warn"],
+    [12500, "red"],
+    [16000, "go"],
+    [21000, g.round > 1 ? "turbo" : "go"],
+    [26000, g.round > 1 ? "gift" : "go"],
+    [30000, g.round === 3 ? "storm" : "go"],
+  ];
+  const [end, sig] = events.find(([end]) => x < end + cycle);
+  return [
+    sig,
+    Math.min(cycle + end, g.round === 3 && x < 105000 ? 105000 : g.limit),
+  ];
+}
+function signal(g) {
+  if (g.manual && g.elapsed >= g.manual.end) g.manual = null;
+  let [s, until] = schedule(g);
+  if (g.manual) {
+    const { name, end } = g.manual;
+    const warn = name === "red" && end - g.elapsed > 3500;
+    s = warn ? "warn" : name;
+    until = warn ? end - 3500 : end;
+  }
+  if (s !== g.signal) {
+    if (g.signal === "red") {
+      for (const p of g.players)
+        if (p.penalty) {
+          p.frozen = g.elapsed + 2000;
+          p.penalty = false;
+        }
+    }
+    if (s === "gift")
+      for (const t of g.teams) {
+        t.gift = 0;
+        t.won = false;
+      }
+    g.signal = s;
+    g.from = g.elapsed;
+    g.sequence++;
+  }
+  g.until = until;
+}
+export function effect(g, name) {
+  ensure(
+    g.phase === "race" &&
+      g.elapsed >= 0 &&
+      ["red", "turbo", "gift", "go", "storm"].includes(name),
+    "รอให้เริ่มวิ่งก่อน",
+  );
+  g.manual = { name, end: g.elapsed + (name === "red" ? 4500 : 5000) };
+  signal(g);
+}
+export function tap(g, p, b, clock = g.elapsed) {
+  if (
+    !p ||
+    g.phase !== "race" ||
+    g.run !== b.run ||
+    !Number.isSafeInteger(b.seq) ||
+    b.seq <= p.seq ||
+    !Number.isInteger(b.n) ||
+    b.n < 1 ||
+    b.n > 2
+  )
+    return 0;
+  p.seq = b.seq;
+  const t = g.teams[p.team],
+    x = g.elapsed;
+  if (t.finish != null || x < 0 || p.frozen > x || b.segment !== g.sequence)
+    return 0;
+  if (g.signal === "red") {
+    if (x - g.from >= 400 && !p.penalty) {
+      p.penalty = true;
+      if (g.round) p.penalties++;
+    }
+    return 0;
+  }
+  if (g.signal === "warn") return 0;
+  p.recent = p.recent.filter((ms) => ms > clock - 1000);
+  const n = Math.min(b.n, 4 - p.recent.length);
+  if (n <= 0) return 0;
+  for (let i = 0; i < n; i++) p.recent.push(clock);
+  p.taps += n;
+  if (g.round) p.total += n;
+  // Normalize to ten active seats so even small groups race the same course.
+  t.d +=
+    ((n * 5) / t.count) *
+    (g.signal === "turbo" ? 2 : g.signal === "storm" ? 0.5 : 1);
+  if (g.signal === "gift" && !t.won) {
+    t.gift += n;
+    if (t.gift >= 10 * t.count) {
+      t.d += 30;
+      t.won = true;
+    }
+  }
+  if (t.d >= g.target) {
+    t.d = g.target;
+    t.finish = x;
+  }
+  return n;
+}
+export const order = (a, b) =>
+  b.d - a.d || (a.finish ?? Infinity) - (b.finish ?? Infinity) || 0;
+export function ranks(teams) {
+  const sorted = teams.slice().sort(order);
+  sorted.forEach(
+    (t, i) =>
+      (t.rank =
+        i && order(t, sorted[i - 1]) === 0 ? sorted[i - 1].rank : i + 1),
+  );
+}
+export function end(g) {
+  ensure(["race", "paused"].includes(g.phase), "ไม่มีรอบที่กำลังแข่ง");
+  ranks(g.teams);
+  if (!g.round) {
+    g.phase = "lobby";
+    g.signal = "";
+    return;
+  }
+  for (const t of g.teams) {
+    t.earned = points[t.rank - 1] * (g.round === 3 ? 2 : 1);
+    t.score += t.earned;
+  }
+  g.results.push({ round: g.round, teams: structuredClone(g.teams) });
+  g.phase = "results";
+  g.signal = "";
+}
+export function advance(g, dt) {
+  if (g.phase !== "race") return;
+  g.elapsed += dt;
+  if (
+    g.elapsed >= g.limit ||
+    g.teams.every((t) => t.finish != null || !t.count)
+  )
+    return end(g);
+  signal(g);
+  ranks(g.teams);
+}

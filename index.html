@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#081b41" />
+    <title>Reindeer Race • PPTC Christmas Day</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/icons/snowflake.svg" />
+    <script src="/socket.io/socket.io.js" defer></script>
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div id="world"></div>
+    <header>
+      <a href="/" class="brand"
+        ><i data-i="snowflake"></i><span>PPTC <b>Christmas Day</b></span></a
+      >
+      <div class="buttons">
+        <span id="status">กำลังเชื่อมต่อ</span
+        ><button id="sound" title="เปิดเสียง" aria-label="เปิดเสียง"></button
+        ><button id="full" title="เต็มจอ" aria-label="เต็มจอ">
+          <i data-i="expand"></i>
+        </button>
+      </div>
+    </header>
+    <main id="main"></main>
+    <dialog id="dialog">
+      <p></p>
+      <div class="buttons">
+        <button id="no">ยกเลิก</button><button class="red" id="yes">ยืนยัน</button>
+      </div>
+    </dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>

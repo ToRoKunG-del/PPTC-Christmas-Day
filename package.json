@@ -1,0 +1,25 @@
+{
+  "name": "pptc-reindeer-race",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test race.test.js",
+    "load": "node load.js"
+  },
+  "dependencies": {
+    "@fontsource/kanit": "5.3.1",
+    "@fontsource/lilita-one": "5.3.1",
+    "express": "5.3.0",
+    "lucide-static": "1.95.0",
+    "qrcode": "1.5.4",
+    "socket.io": "4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "4.8.4"
+  }
+}

@@ -1,0 +1,410 @@
+import express from "express";
+import { createServer } from "node:http";
+import { Server } from "socket.io";
+import { createHash, timingSafeEqual } from "node:crypto";
+import QRCode from "qrcode";
+import {
+  create,
+  join,
+  remove,
+  start,
+  pause,
+  effect,
+  end,
+  advance,
+} from "./race.js";
+import { tap } from "./race.js";
+import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+const root = fileURLToPath(new URL(".", import.meta.url));
+if (!process.env.RENDER && existsSync(".env")) process.loadEnvFile(".env");
+const {
+  SUPABASE_URL: url,
+  SUPABASE_PUBLISHABLE_KEY: api,
+  RACE_SECRET: secret,
+  HOST_PIN: pin,
+} = process.env;
+const db = !!(url && api && secret);
+if (!pin || pin.length < 6 || (process.env.RENDER && !db))
+  throw Error("Set HOST_PIN and Supabase configuration first");
+const headers = {
+  apikey: api,
+  "x-race-secret": secret,
+  "Content-Type": "application/json",
+  Prefer: "resolution=merge-duplicates,return=minimal",
+};
+async function store(item) {
+  const path = item
+    ? "?on_conflict=id"
+    : "?select=state&state->>test=is.null&order=updated_at.desc&limit=1";
+  const res = await fetch(url + "/rest/v1/reindeer_games" + path, {
+    method: item ? "POST" : "GET",
+    headers,
+    body: item,
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw Error("Supabase " + res.status);
+  if (!item) return (await res.json())[0]?.state;
+}
+let game = null,
+  healthy = db,
+  dirty = false,
+  saving = false;
+if (db) {
+  game = (await store()) || null;
+  if (game?.archived) game = null;
+  if (game?.phase === "race") game.phase = "paused";
+}
+const queue = new Map();
+async function save() {
+  if (!db) return;
+  dirty = false;
+  if (game) queue.set(
+    game.id,
+    JSON.stringify({
+      id: game.id,
+      updated_at: new Date().toISOString(),
+      state: game,
+    }),
+  );
+  if (saving) return;
+  saving = true;
+  try {
+    while (queue.size) {
+      const [id, body] = queue.entries().next().value;
+      await store(body);
+      healthy = true;
+      if (queue.get(id) === body) queue.delete(id);
+    }
+  } catch (e) {
+    healthy = false;
+    console.error("Checkpoint pending", e.message);
+  } finally {
+    saving = false;
+  }
+}
+const app = express();
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.set({
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy":
+      "default-src 'self'; connect-src 'self' wss:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+  });
+  next();
+});
+app.get("/healthz", (req, res) =>
+  res.json({ ok: true, storage: healthy ? "ready" : db ? "retry" : "memory" }),
+);
+app.get(["/", "/admin", "/display", "/play"], (req, res) =>
+  res.sendFile(root + "index.html"),
+);
+for (const file of ["app.js", "art.js", "style.css"])
+  app.get("/" + file, (req, res) => res.sendFile(root + file));
+app.use(
+  "/icons",
+  express.static(root + "node_modules/lucide-static/icons", { maxAge: "7d" }),
+);
+for (const f of ["kanit", "lilita-one"])
+  app.use(
+    "/fonts",
+    express.static(root + "node_modules/@fontsource/" + f + "/files", {
+      maxAge: "7d",
+    }),
+  );
+app.get("/join.svg", async (req, res) => {
+  if (!game || game.phase !== "lobby") return res.sendStatus(404);
+  const origin =
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.PUBLIC_URL ||
+    "http://localhost:" + port;
+  res
+    .type("svg")
+    .set("Cache-Control", "no-store")
+    .send(
+      await QRCode.toString(origin + "/play?room=" + game.code, {
+        type: "svg",
+        margin: 2,
+      }),
+    );
+});
+const http = createServer(app);
+const io = new Server(http, {
+  maxHttpBufferSize: 4096,
+  allowRequest: (req, cb) => {
+    try {
+      cb(
+        null,
+        !req.headers.origin ||
+          new URL(req.headers.origin).host === req.headers.host,
+      );
+    } catch {
+      cb(null, false);
+    }
+  },
+});
+const hash = (s) => createHash("sha256").update(s).digest("hex");
+const online = new Map(),
+  attempts = new Map();
+const user = (s) => game?.players.find((x) => x.key === s.data.key);
+function info() {
+  if (!game) return { phase: "empty" };
+  let {
+    id,
+    phase,
+    round,
+    capacity,
+    teams,
+    run,
+    elapsed,
+    signal,
+    until,
+    target,
+    limit,
+    sequence,
+  } = game;
+  return {
+    id,
+    phase,
+    round,
+    capacity,
+    teams,
+    run,
+    elapsed,
+    signal,
+    until,
+    target,
+    limit,
+    sequence,
+    count: game.players.length,
+    online: online.size,
+  };
+}
+function roster() {
+  return (
+    game?.players.map(({ id, name, team, total, penalties, key }) => ({
+      id,
+      name,
+      team,
+      total,
+      penalties,
+      online: online.has(key),
+    })) || []
+  );
+}
+function sendAll() {
+  const state = info();
+  io.to("display").emit("state", { ...state, code: game?.code });
+  io.to("admin").emit("state", {
+    ...state,
+    code: game?.code,
+    players: roster(),
+    db: healthy ? "ready" : db ? "retry" : "memory",
+    results: game?.results,
+  });
+  for (const socket of online.values()) {
+    const p = user(socket);
+    if (p)
+      socket.emit("state", {
+        ...state,
+        me: {
+          name: p.name,
+          team: p.team,
+          taps: p.taps || 0,
+          total: p.total,
+          frozen: p.frozen,
+          penalty: p.penalty,
+        },
+      });
+  }
+}
+function drop(p) {
+  const s = online.get(p.key);
+  if (s) {
+    s.data.key = null;
+    s.emit("released");
+    online.delete(p.key);
+  }
+}
+function command(b) {
+  if (b.action === "create") {
+    if (game && game.id !== b.previous) throw Error("ข้อมูลห้องเปลี่ยนแล้ว");
+    const next = create(b.capacity, b.teams);
+    if (game) {
+      save();
+      game.players.forEach(drop);
+    }
+    game = next;
+  } else {
+    if (!game || b.id !== game.id) throw Error("ไม่พบห้อง");
+    switch (b.action) {
+      case "close":
+        game.archived = true;
+        game.players.forEach(drop);
+        save();
+        game = null;
+        break;
+      case "practice":
+      case "start":
+        if (b.action === "start" && game.players.length !== online.size)
+          throw Error("ยังมีผู้เล่นออฟไลน์ กรุณาเชื่อมต่อใหม่");
+        start(game, b.action === "practice");
+        break;
+      case "resize":
+        if (
+          game.phase !== "lobby" ||
+          !Number.isInteger(b.capacity) ||
+          b.capacity < Math.max(game.players.length, game.teams.length) ||
+          b.capacity > Math.min(80, game.teams.length * 10)
+        )
+          throw Error("จำนวนต้องไม่น้อยกว่าทีมและคนในห้อง สูงสุดทีมละ 10 คน");
+        game.capacity = b.capacity;
+        break;
+      case "remove": {
+        const p = game.players.find((x) => x.id === b.player);
+        remove(game, b.player);
+        drop(p);
+        break;
+      }
+      case "pause":
+        pause(game);
+        break;
+      case "end":
+        end(game);
+        break;
+      case "effect":
+        effect(game, b.name);
+        break;
+      default:
+        throw Error("ไม่พบคำสั่ง");
+    }
+  }
+  save();
+  sendAll();
+}
+io.on("connection", (s) => {
+  let n = 0,
+    reset = 0;
+  s.use(([event], next) => {
+    if (Date.now() > reset) {
+      reset = Date.now() + 1000;
+      n = 0;
+    }
+    if (++n > 35) return s.disconnect(true);
+    next();
+  });
+  s.on("display", () => {
+    s.join("display");
+    s.emit("state", { ...info(), code: game?.code });
+  });
+  s.on("admin", (input, cb) => {
+    if (typeof cb !== "function") return;
+    const ip =
+      s.handshake.headers["x-forwarded-for"]?.split(",").at(-1) ||
+      s.handshake.address;
+    const a = attempts.get(ip) || { n: 0, until: Date.now() + 60000 };
+    if (a.until < Date.now()) ((a.n = 0), (a.until = Date.now() + 60000));
+    if (a.n >= 10) return cb("ลองใหม่ใน 1 นาที");
+    if (
+      typeof input !== "string" ||
+      !timingSafeEqual(Buffer.from(hash(input)), Buffer.from(hash(pin)))
+    ) {
+      a.n++;
+      attempts.set(ip, a);
+      return cb("รหัสผู้จัดไม่ถูกต้อง");
+    }
+    s.data.admin = true;
+    s.join("admin");
+    cb(null);
+    sendAll();
+  });
+  s.on("command", (b, cb) => {
+    if (typeof cb !== "function") return;
+    if (!s.data.admin) return cb("เฉพาะผู้จัด");
+    try {
+      command(b);
+      cb(null);
+    } catch (e) {
+      cb(e.message);
+    }
+  });
+  s.on("enter", (b, cb) => {
+    if (typeof cb !== "function") return;
+    try {
+      if (!game || game.code !== b?.code)
+        throw Error("ไม่พบห้อง กรุณาตรวจรหัส 6 หลัก");
+      if (!/^[a-f0-9]{64}$/.test(b.token) || s.data.key)
+        throw Error("กรุณาโหลดหน้าใหม่");
+      const key = hash(b.token);
+      const p = join(game, key, b.name);
+      const old = online.get(key);
+      if (old) {
+        old.data.key = null;
+        old.emit("released");
+      }
+      s.data.key = p.key;
+      online.set(key, s);
+      dirty = true;
+      cb(null, p.seq || 0);
+      sendAll();
+    } catch (e) {
+      cb(e.message);
+    }
+  });
+  s.on("tap", (b, cb) => {
+    if (!game || !s.data.key || !b) return;
+    const accepted = tap(
+      game,
+      user(s),
+      b,
+      game.elapsed + performance.now() - last,
+    );
+    if (typeof cb === "function") cb(accepted);
+  });
+  s.on("disconnect", () => {
+    if (s.data.key && online.get(s.data.key) === s) {
+      online.delete(s.data.key);
+      sendAll();
+    }
+  });
+});
+let last = performance.now(),
+  lastSend = 0;
+setInterval(() => {
+  const now = performance.now(),
+    dt = now - last;
+  last = now;
+  if (!game) return;
+  if (game.phase === "race") {
+    const seq = game.sequence;
+    advance(game, dt);
+    if (game.phase !== "race" || seq !== game.sequence) {
+      save();
+      sendAll();
+      lastSend = now;
+      return;
+    }
+    io.to("display").volatile.emit("state", { ...info(), code: game.code });
+    dirty = true;
+  }
+  if (now - lastSend >= 500) {
+    sendAll();
+    lastSend = now;
+  }
+}, 100);
+setInterval(() => {
+  if (dirty || queue.size) save();
+}, 5000);
+setInterval(() => {
+  for (const [ip, a] of attempts) if (a.until < Date.now()) attempts.delete(ip);
+}, 60000);
+process.on("SIGTERM", async () => {
+  if (game?.phase === "race") pause(game);
+  await save();
+  process.exit();
+});
+const port = Number(process.env.PORT || 3000);
+http.listen(port, process.env.RENDER ? "0.0.0.0" : "127.0.0.1", () =>
+  console.log("PPTC race listening on " + port),
+);

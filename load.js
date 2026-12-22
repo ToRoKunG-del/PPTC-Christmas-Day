@@ -1,0 +1,104 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { io } from "socket.io-client";
+import { once } from "node:events";
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+const pin = randomBytes(10).toString("hex"),
+  port = 31376;
+const child = spawn(process.execPath, ["server.js"], {
+  env: {
+    ...process.env,
+    HOST_PIN: pin,
+    PORT: String(port),
+    RENDER: "",
+    SUPABASE_URL: "",
+    SUPABASE_PUBLISHABLE_KEY: "",
+    RACE_SECRET: "",
+  },
+  stdio: ["ignore", "pipe", "inherit"],
+});
+const sockets = [];
+function socket() {
+  const s = io("http://127.0.0.1:" + port, {
+    transports: ["websocket"],
+    forceNew: true,
+    reconnection: false,
+    ackTimeout: 3000,
+  });
+  sockets.push(s);
+  s.on("state", (state) => (s.state = state));
+  return s;
+}
+const check = async (f) => {
+  for (let i = 0; i < 300; i++) {
+    if (f()) return;
+    await delay(20);
+  }
+  throw Error("timeout");
+};
+try {
+  await once(child.stdout, "data", { signal: AbortSignal.timeout(8000) });
+  const a = socket(),
+    screen = socket();
+  screen.emit("display");
+  assert.equal(await a.emitWithAck("admin", pin), null);
+  const cmd = (action, extra = {}) =>
+    a.emitWithAck("command", { action, id: a.state?.id, ...extra });
+  assert.equal(await cmd("create", { capacity: 80, teams: 8 }), null);
+  await check(() => a.state?.code);
+  const players = Array.from({ length: 80 }, socket);
+  const details = players.map((s, i) => ({
+    name: "Racer" + i,
+    code: a.state.code,
+    token: randomBytes(32).toString("hex"),
+  }));
+  await Promise.all(
+    players.map(async (s, i) =>
+      assert.equal(await s.emitWithAck("enter", details[i]), null),
+    ),
+  );
+  await check(() => screen.state?.online === 80);
+  assert.ok(
+    await socket().emitWithAck("enter", {
+      ...details[0],
+      token: randomBytes(32).toString("hex"),
+    }),
+  );
+  assert.ok(await players[0].emitWithAck("command", { action: "start" }));
+  assert.equal(await cmd("start"), null);
+  await check(() => players.every((s) => s.state?.signal === "go"));
+  const samples = [];
+  for (let seq = 1; seq <= 16; seq++) {
+    const begin = performance.now();
+    await Promise.all(
+      players.map(async (s) => {
+        const accepted = await s.emitWithAck("tap", {
+          seq,
+          n: 1,
+          segment: s.state.sequence,
+          run: s.state.run,
+        });
+        assert.equal(accepted, 1, "batch " + seq);
+        samples.push(performance.now() - begin);
+      }),
+    );
+    await delay(Math.max(0, 265 + begin - performance.now()));
+  }
+  await check(() => screen.state.teams.every((t) => t.d === 80));
+  assert.equal(await cmd("pause"), null);
+  players[0].disconnect();
+  const replacement = socket();
+  assert.equal(await replacement.emitWithAck("enter", details[0]), null);
+  await check(() => replacement.state?.me?.taps === 16);
+  await cmd("end");
+  await check(() => screen.state?.phase === "results");
+  console.log(
+    "80 players + admin + display. Rejected #81. Verified 1,280 taps, 80m per team, reconnect and results. Local batch p95:",
+    Math.ceil(samples.sort((a, b) => a - b)[1215]),
+    "ms",
+  );
+} finally {
+  for (const s of sockets) s.disconnect();
+  child.kill();
+}
