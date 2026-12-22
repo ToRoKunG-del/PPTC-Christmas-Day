@@ -205,10 +205,17 @@ export function tap(g, p, b, clock = g.elapsed) {
     return 0;
   }
   if (g.signal === "warn") return 0;
-  p.recent = p.recent.filter((ms) => ms > clock - 1000);
-  const n = Math.min(b.n, 4 - p.recent.length);
+  // Four slots per second. A batch arriving slightly early can borrow up to
+  // 150ms, but each slot retains its scheduled time so the grace cannot stack.
+  let n = 0;
+  while (n < b.n) {
+    const due = p.recent.length < 4 ? clock : p.recent[0] + 1000;
+    if (due > clock + 150) break;
+    if (p.recent.length === 4) p.recent.shift();
+    p.recent.push(Math.max(clock, due));
+    n++;
+  }
   if (n <= 0) return 0;
-  for (let i = 0; i < n; i++) p.recent.push(clock);
   p.taps += n;
   if (g.round) p.total += n;
   // Normalize to ten active seats so even small groups race the same course.

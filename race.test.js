@@ -107,3 +107,25 @@ test("gift only once per segment, reject stale batches and stop after finish", (
   end(g);
   assert.equal(shot(8), 0);
 });
+
+test("allow packet jitter but do not compound early-arrival credit", () => {
+  const g = create(1, 1), p = join(g, "tester", "PPTC");
+  start(g);
+  advance(g, 3100);
+  let seq = 0;
+  const send = (time, n = 1) =>
+    tap(g, p, { run: g.run, seq: ++seq, segment: g.sequence, n }, time);
+  for (let i = 0; i < 24; i++) {
+    assert.equal(send(i * 250 + (i % 5 === 0 ? 120 : 0)), 1);
+  }
+  assert.equal(send(5800), 0);
+  startNewRace();
+  function startNewRace() {
+    end(g);
+    start(g);
+    advance(g, 3100);
+  }
+  for (let ms = 0; ms < 10000; ms += 10) send(ms, 2);
+  assert.ok(p.taps <= 44);
+  assert.equal(send(9999), 0);
+});
