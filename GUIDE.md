@@ -27,3 +27,12 @@ Use one long-lived Node web service, npm ci --omit=dev, npm start, Singapore, on
 
 One game at a time per instance. Table reindeer_games holds a JSON snapshot per room with hashed seat identifiers, aliases, team membership, round history and progress. The server saves roughly every 5 seconds during play and on transitions. A restart restores the last committed race paused. If storage is unavailable after launch, pending saves remain in memory and may be lost on restart. Check storage before closing. Limit retention of nicknames to the period needed by the school. No raw taps or admin passwords are written to the database.
 
+
+## ภาพสนามและการวัด FPS
+
+จอสนามและหน้าครูวาดกวางและลำดับบน Canvas ปุ่ม **โหมดประหยัด** ลดความละเอียด หยุดฉากเลื่อน และลดเอฟเฟกต์หิมะ โดยยังเห็นกวางวิ่งและแถวเลื่อนขึ้นลง เครื่องจะจำค่านี้ไว้ ปุ่ม **ภาพเคลื่อนไหว** ใช้เปิดหรือหยุดการเคลื่อนไหวทั้งหมดในสนามแยกกัน
+
+- เปิด /preview?teams=16&fps=1 เพื่อทดสอบบนเครื่องฉายก่อนเริ่มงาน แล้วเปิด /display?fps=1 สำหรับวัดขณะแข่งจริง ใช้ /display ตามปกติหากไม่ต้องการแสดงตัวเลข
+- ตัวเลขที่ขอบล่างแสดง FPS จากการวาด Canvas ตามจังหวะเบราว์เซอร์ ค่าเฉลี่ย ค่าต่ำสุดในช่วงประมาณหนึ่งวินาที จำนวนช่วงห่างเกิน 50 มิลลิวินาที และระยะห่างสูงสุด ส่วนผู้นำแสดงจำนวนครั้งที่ทีมใหม่เลื่อนเข้าที่ต่อจำนวนครั้งที่เปลี่ยนผู้นำ พร้อมเวลานานสุดที่ตรวจพบ ทีมที่ถูกแซงซ้ำก่อนเลื่อนเสร็จอาจไม่ถูกนับว่าเข้าที่
+- ใช้หน้าต่างที่แสดงผลจริงและเปิดภาพเคลื่อนไหวตลอดการวัด หากต่ำกว่า 30 FPS ให้ลองโหมดประหยัดและวัดรอบใหม่ หากเบราว์เซอร์จำกัดการวาดภาพ เกมจะวาดตำแหน่งล่าสุดเมื่อได้รับข้อมูลสนามโดยไม่รวมการวาดสำรองนี้ในค่า FPS
+

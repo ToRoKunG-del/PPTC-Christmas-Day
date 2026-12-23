@@ -1,4 +1,4 @@
-import { updateTrack, preview } from "./motion.js";
+import { updateTrack, preview, preloadField } from "./motion.js";
 import { TEAM_SIZE, MAX_TEAMS, LANES } from "./teams.js";
 import { createSound } from "./sound.js";
 import { deer, landscape, colors } from "./art.js";
@@ -31,6 +31,31 @@ function setupMotionControl() {
     setMotion(enable);
   };
   $("#sound").before(motion);
+  if (display || admin || (demo && !studentDemo)) {
+    preloadField();
+    const lite=document.createElement("button");
+    lite.id="economy";
+    lite.title="โหมดประหยัดทรัพยากรสำหรับโปรเจกเตอร์";
+    lite.setAttribute("aria-label","โหมดประหยัด");
+    lite.innerHTML=icon("leaf")+"<span>โหมดประหยัด</span>";
+    const setLite=on=>{
+      document.body.classList.toggle("economy",on);
+      lite.setAttribute("aria-pressed",String(on));
+    };
+    setLite(localStorage.liteField==="on");
+    lite.onclick=()=>{
+      const on=!document.body.classList.contains("economy");
+      localStorage.liteField=on?"on":"off";
+      setLite(on);
+    };
+    motion.before(lite);
+    if (new URLSearchParams(location.search).get("fps")==="1"){
+      const meter=document.createElement("output");
+      meter.id="frameMeter";meter.textContent="FPS • รอเริ่มรอบ";
+      meter.setAttribute("aria-live","off");
+      document.body.append(meter);
+    }
+  }
 }
 setupMotionControl();
 $("#world").innerHTML = landscape();
@@ -450,11 +475,12 @@ function track(s) {
     view = k;
   }
   const sig = phase(s);
-  $("#timer").textContent = clock(s.limit - Math.max(0, s.elapsed));
-  $("#signal").textContent =
-    sig === "ready" ? seconds(-s.elapsed) : labels[sig];
-  $("#signal").dataset.light = sig;
-  $("#cue").textContent = cue(s, sig);
+  const write = (id, value) => { const node = $(id); if (node.textContent !== value) node.textContent = value; };
+  write("#timer", clock(s.limit - Math.max(0, s.elapsed)));
+  write("#signal",
+    sig === "ready" ? String(seconds(-s.elapsed)) : labels[sig]);
+  if ($("#signal").dataset.light !== sig) $("#signal").dataset.light = sig;
+  write("#cue", cue(s, sig));
   updateTrack($(".arena"),s);
 }
 function cue(s, sig) {
@@ -631,7 +657,8 @@ function results(s) {
  </div><p>${final ? "จบการแข่งขัน • Merry Christmas!" : "คะแนนสะสม • รอผู้จัดเริ่มรอบถัดไป"}</p></div>`;
 }
 function render(s) {
-  document.body.dataset.round = s.round ? 1 + (s.round - 1) % 3 : 0;
+  const theme = String(s.round ? 1 + (s.round - 1) % 3 : 0);
+  if (document.body.dataset.round !== theme) document.body.dataset.round = theme;
   if (admin) {
     if (hostOK) adminView(s);
     return;

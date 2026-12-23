@@ -5,42 +5,71 @@
   grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
   margin: 16px 0;
 }
-/* The row and its racer use separate transforms, so overtaking does not
-   restart the reindeer animation or interrupt its horizontal progress. */
-.standings {
-  isolation: isolate;
-  overflow: clip;
-  overflow-clip-margin: 2px;
+.arena.board {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  contain: layout paint;
 }
-.standings > .heat {
-  grid-area: 1/1;
+.board canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
-.standings .offTrack {
+.economy .snow {
+  display: none;
+}
+#economy {
+  border-radius: 24px;
+  width: auto;
+  padding: 0 14px;
+  font-size: 14px;
+}
+#economy[aria-pressed="true"] {
+  color: #a8ffe1;
+  border-color: #65ead994;
+  background: #0f554d;
+}
+[data-i="leaf"] {
+  --ico: url(/icons/leaf.svg);
+}
+#frameMeter {
+  position: fixed;
+  z-index: 50;
+  left: 6px;
+  bottom: 2px;
+  font:
+    12px/1.1 K,
+    KL;
+  color: #aeffcf;
+  background: #061936ed;
+  padding: 2px 8px;
+  border-radius: 6px;
   pointer-events: none;
 }
-.offTrack * {
-  animation-play-state: paused !important;
-  transition: none !important;
+#economy[aria-pressed="true"] i {
+  color: #a8ffe1;
 }
-.standings .leader {
-  box-shadow: inset 0 0 0 2px #ffdb6f;
-  outline: 2px solid #ffdb6f;
-  outline-offset: -2px;
+@media (max-width: 980px) {
+  #economy span,
+  #animationMode span {
+    display: none;
+  }
+  #economy,
+  #animationMode {
+    padding: 0;
+    width: 36px;
+  }
 }
-.leader .place {
-  color: #ffe070;
-  text-shadow: 0 1px 12px #ffc34a55;
-}
-.standings .plate {
-  gap: min(0.65vw, 12px);
-  padding-left: min(1vw, 17px);
-}
-.standings .place {
-  min-width: 1.65em;
-  text-align: center;
-}
-.standings .plate strong {
-  font-size: clamp(15px, min(1.45vw, 31cqh), 31px);
+@media (max-width: 470px) {
+  body:has(#economy) .brand span,
+  body:has(#economy) #status {
+    font-size: 0;
+  }
+  body:has(#economy) .brand i {
+    display: block;
+  }
 }
 .raceLegend {
   margin-top: 12px;
@@ -55,40 +84,9 @@
   font-size: clamp(12px, 1.9vh, 20px);
   color: #b6ebff;
 }
-@media (max-width: 810px) {
-  .standings .plate strong {
-    font-size: 13px;
-  }
-  .standings .plate {
-    gap: 0;
-    padding-left: 4px;
-  }
-}
 @media (max-width: 500px) {
-  .standings .plate strong {
-    font-size: 11.5px;
-  }
-  .standings .effect {
-    font-size: 9.5px;
-  }
-  .standings .place {
-    font-size: 13px;
-  }
   .exhibition .racebar div:first-child {
     display: none;
-  }
-}
-@media (max-height: 590px) {
-  .course .standings {
-    --lane-gap: 4px;
-  }
-  .course .effect,
-  .course .odometer span {
-    display: none;
-  }
-  .course .standings .plate {
-    flex-direction: row;
-    gap: 4px;
   }
 }
 .control .arena {

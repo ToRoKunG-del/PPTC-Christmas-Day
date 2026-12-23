@@ -434,3 +434,29 @@ test("team audio isolates ice, thaw, gifts and finish and prioritizes stop", () 
   assert.equal(changes(before, me()).call, "finish");
   assert.deepEqual(changes(me(), me()).fx, []);
 });
+
+import { laneState, slide, position } from "./field.js";
+test("canvas lane crosses the cut, can reverse mid-slide and settles after dropped frames", () => {
+  const team = { i: 12, slot: 10, d: 14 };
+  const r = laneState(null, team, 0, true);
+  assert.equal(r.slot, 8);
+  laneState(r, { ...team, d: 22, slot: 0 }, 10, true);
+  assert.equal(r.from, 8);
+  assert.equal(position(r, 75), 18);
+  const y = slide(8, 0, 100);
+  laneState(r, { ...team, d: 25, slot: 4 }, 110, true);
+  assert.equal(r.from, y);
+  assert.equal(slide(r.from, r.slot, 1000), 4);
+  assert.equal(position(r, 1200), 25);
+  assert.equal(team.slot, 10);
+});
+test("canvas pauses, crosses the finish and resets without stale progress", () => {
+  const r = laneState(null, { slot: 6, d: 55 }, 5, true);
+  laneState(r, { slot: 1, d: 65 }, 40, false);
+  assert.equal(r.from, 1);
+  assert.equal(position(r, 40), 65);
+  laneState(r, { slot: 0, d: 100, finish: 10 }, 60, true);
+  assert.equal(position(r, 60), 100);
+  laneState(r, { slot: 0, d: 0 }, 70, true);
+  assert.equal(position(r, 70), 0);
+});

@@ -1,3 +1,4 @@
+import { warmField, updateField } from "./field.js";
 import { deer, colors } from "./art.js";
 import { names, ranks, LANES, TEAM_SIZE } from "./teams.js";
 const repeat = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
@@ -78,115 +79,98 @@ const labels = {
   bonus: "โบนัส +30 ม.",
 };
 
-// Sample the slide on both animation frames and server updates. A delayed
-// frame must never leave a team stranded in its previous lane.
-function slideLane(row, slot, now, animate) {
-  if (row.slotIndex === slot && !row.slideFrame) return;
-  if (row.slideFrame) cancelAnimationFrame(row.slideFrame);
-  if (row.slotIndex !== slot) {
-    row.slideFrom = row.laneY ?? slot;
-    row.slideStart = now;
-    row.slotIndex = slot;
-    row.style.zIndex = LANES - slot;
-    row.classList.toggle("offTrack", slot === LANES);
-    if (slot !== 0) row.classList.remove("leader");
-    row.setAttribute("aria-hidden", String(slot === LANES));
-  }
-  function draw() {
-    const p = animate && row.slideFrom !== slot
-      ? Math.min(1, (performance.now() - row.slideStart) / 260)
-      : 1;
-    const y = slot + (row.slideFrom - slot) * (1 - p) ** 3;
-    row.laneY = y;
-    row.style.transform = `translateY(calc(${y} * (100% + var(--lane-gap))))`;
-    row.style.visibility = p === 1 && slot === LANES ? "hidden" : "visible";
-    row.slideFrame = p < 1 && row.isConnected ? requestAnimationFrame(draw) : 0;
-  }
-  draw();
+export function preloadField() {
+  warmField({ scene, ice, present, fire });
 }
+function describe(t, s) {
+  const iceCount = t.ice || 0,
+    allIce = iceCount > 0 && iceCount === t.count;
+  const bonus =
+    t.bonusAt != null && s.elapsed >= t.bonusAt && s.elapsed - t.bonusAt < 1950;
+  const finished = t.finish != null;
+  const sig = finished
+    ? "finish"
+    : s.phase === "paused"
+      ? "paused"
+      : bonus
+        ? "bonus"
+        : s.signal;
+  const moving =
+    !finished &&
+    s.phase === "race" &&
+    !allIce &&
+    !["red", "warn", "ready"].includes(s.signal) &&
+    t.count > 0;
 
+  const status =
+    iceCount && !finished
+      ? "❄ ติดน้ำแข็ง " + iceCount + " คน"
+      : sig === "gift"
+        ? t.won
+          ? "รับโบนัสแล้ว"
+          : `ของขวัญ ${t.gift}/${t.count * 10}`
+        : labels[sig];
+
+  return {
+    sig,
+    moving,
+    bonus,
+    finished,
+    iceCount,
+    allIce,
+    status: t.count ? status : "ไม่มีผู้เล่น",
+  };
+}
 export function updateTrack(root, s) {
   if (!root || !s.target) return;
-  // Students receive the same snapshot as the projector, with their own seat.
-  const teams = s.me ? [s.teams[s.me.team]] : s.teams;
-  const key = s.run + ":" + (s.me?.team ?? "all");
+  if (!s.me) {
+    preloadField();
+    return updateField(root, s, describe);
+  }
+  const t = s.teams[s.me.team];
+  const key = s.run + ":" + t.i;
   if (root.dataset.run !== key) {
     root.dataset.run = key;
     root.style.setProperty("--hills", hills);
-    root.classList.toggle("standings", !s.me);
-    root.style.setProperty("--rows", Math.min(LANES, teams.length));
-    root.innerHTML = teams.map(lane).join("");
+    root.style.setProperty("--rows", 1);
+    root.innerHTML = lane(t);
   }
   root.classList.toggle("stopped", s.phase === "paused");
-  const now = performance.now();
-  const animate = s.phase === "race" && !document.body.classList.contains("staticRace");
-  for (const [index, t] of teams.entries()) {
-    const row = root.children[index];
-    // A team's DOM and SVG remain mounted even when it drops below the cut.
-    // Slot is unique even when multiple teams share a rank.
-    const slot = s.me ? 0 : Math.min(t.slot ?? index, LANES);
-    if (!s.me) slideLane(row, slot, now, animate);
-    if (slot === LANES) continue;
-    if (slot === 0 && !s.me) row.classList.toggle("leader", t.d > 0);
-    const iceCount = t.ice || 0,
-      allIce = iceCount > 0 && iceCount === t.count;
-    const bonus =
-      t.bonusAt != null &&
-      s.elapsed >= t.bonusAt &&
-      s.elapsed - t.bonusAt < 1950;
-    const finished = t.finish != null;
-    const sig = finished
-      ? "finish"
-      : s.phase === "paused"
-        ? "paused"
-        : bonus
-          ? "bonus"
-          : s.signal;
-    const moving =
-      !finished &&
-      s.phase === "race" &&
-      !allIce &&
-      !["red", "warn", "ready"].includes(s.signal) &&
-      t.count > 0;
-    if (t.d > Number(row.dataset.distance || 0)) row.lastMove = s.elapsed;
-    if (t.d !== Number(row.dataset.distance)) {
-      row.classList.toggle("early", t.d / s.target < 0.3);
-      row.classList.toggle("late", t.d / s.target > 0.72);
-      row.style.setProperty(
-        "--progress",
-        Math.min(t.d / s.target, 1) * 100 + "%",
-      );
-      row.dataset.distance = t.d;
-    }
-    const running = moving && s.elapsed - (row.lastMove ?? -10000) < 820;
-    row.classList.toggle("moving", running);
-    row.classList.toggle("iced", iceCount > 0 && !finished);
-    row.classList.toggle("solid", allIce && !finished);
-    row.classList.toggle("paid", bonus);
-    row.classList.toggle("claimed", !!t.won);
-    if (row.dataset.fx !== sig) row.dataset.fx = sig;
-    const status =
-      iceCount && !finished
-        ? "❄ ติดน้ำแข็ง " + iceCount + " คน"
-        : sig === "gift"
-          ? t.won
-            ? "รับโบนัสแล้ว"
-            : `ของขวัญ ${t.gift}/${t.count * 10}`
-          : labels[sig];
-    const write = (selector, value) => {
-      const el = row.querySelector(selector);
-      if (el.textContent !== value) el.textContent = value;
-    };
-    write(".place", "#" + (t.rank || "–"));
-    write(".effect", t.count ? status : "ไม่มีผู้เล่น");
-    write(".odometer strong", Math.floor(t.d) + " ม.");
-    write(
-      ".odometer span",
-      finished ? (t.finish / 1000).toFixed(1) + " วิ" : "/ " + s.target + " ม.",
+  const row = root.firstElementChild;
+  const { sig, moving, bonus, finished, iceCount, allIce, status } = describe(
+    t,
+    s,
+  );
+  if (t.d > Number(row.dataset.distance || 0)) row.lastMove = s.elapsed;
+  if (t.d !== Number(row.dataset.distance)) {
+    row.classList.toggle("early", t.d / s.target < 0.3);
+    row.classList.toggle("late", t.d / s.target > 0.72);
+    row.style.setProperty(
+      "--progress",
+      Math.min(t.d / s.target, 1) * 100 + "%",
     );
+    row.dataset.distance = t.d;
   }
-}
+  const running = moving && s.elapsed - (row.lastMove ?? -10000) < 820;
+  row.classList.toggle("moving", running);
+  row.classList.toggle("iced", iceCount > 0 && !finished);
+  row.classList.toggle("solid", allIce && !finished);
+  row.classList.toggle("paid", bonus);
+  row.classList.toggle("claimed", !!t.won);
+  if (row.dataset.fx !== sig) row.dataset.fx = sig;
 
+  const write = (selector, value) => {
+    const el = row.querySelector(selector);
+    if (el.textContent !== value) el.textContent = value;
+  };
+  write(".place", "#" + (t.rank || "–"));
+  write(".effect", t.count ? status : "ไม่มีผู้เล่น");
+  write(".odometer strong", Math.floor(t.d) + " ม.");
+  write(
+    ".odometer span",
+    finished ? (t.finish / 1000).toFixed(1) + " วิ" : "/ " + s.target + " ม.",
+  );
+}
 // Isolated preview, no connection to a live room or score writes.
 export function preview(main, showPlayer, simple = false, onSound) {
   if (!showPlayer && new URLSearchParams(location.search).get("teams") === "16")
