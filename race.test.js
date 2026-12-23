@@ -292,3 +292,97 @@ test("allow packet jitter but do not compound early-arrival credit", () => {
   assert.ok(p.taps <= 44);
   assert.equal(send(9999), 0);
 });
+
+import { changes, soundFrame } from "./sound.js";
+test("the field resumes on green even when a team is still frozen", () => {
+  const g = create(2, 2);
+  join(g, 1, "A");
+  join(g, 2, "B");
+  start(g);
+  advance(g, 12500);
+  g.teams[0].ice = 1;
+  const red = soundFrame(g);
+  advance(g, 3100);
+  assert.equal(changes(red, soundFrame(g)).call, "go");
+  g.teams[0].bonusAt = g.elapsed - 1750;
+  g.teams[1].bonusAt = g.elapsed;
+  const both = soundFrame(g);
+  advance(g, 300);
+  assert.deepEqual(changes(both, soundFrame(g)).fx, []);
+});
+
+test("audio follows the countdown, signals, last ten seconds and finish without duplicates", () => {
+  const g = create(1, 1, "normal", [{ meters: 500, seconds: 25 }]);
+  join(g, 0, "One");
+  let old = null;
+  function events() {
+    const frame = soundFrame(g);
+    const output = changes(old, frame);
+    old = frame;
+    return output;
+  }
+  events();
+  assert.equal(old.music, "lobby");
+  start(g);
+  assert.deepEqual(events(), { fx: ["tick"], call: "ready", extra: "three" });
+  for (const call of ["two", "one", "go"]) {
+    advance(g, 1000);
+    assert.equal(events().call, call);
+    assert.deepEqual(events().fx, []);
+  }
+  assert.equal(old.music, "race");
+  pause(g);
+  assert.equal(events().call, "pause");
+  assert.equal(old.music, null);
+  pause(g);
+  assert.equal(events().call, "resume");
+  advance(g, 15000);
+  assert.equal(events().call, "last");
+  assert.equal(old.music, "sprint");
+  assert.deepEqual(events().fx, []);
+  advance(g, 10000);
+  assert.deepEqual(events(), { fx: ["victory"], call: "time", extra: "win" });
+  assert.equal(old.music, "victory");
+  assert.deepEqual(events().fx, []);
+});
+
+test("team audio isolates ice, thaw, gifts and finish and prioritizes stop", () => {
+  const g = create(2, 2, "realistic");
+  join(g, 0, "A");
+  join(g, 1, "B");
+  start(g);
+  advance(g, 3100);
+  const person = { team: 1, frozen: 0 };
+  const me = () => soundFrame({ ...g, me: person });
+  let before = me(),
+    all = soundFrame(g);
+  g.teams[0].bonusAt = g.elapsed;
+  assert.equal(changes(before, me()).call, undefined);
+  assert.equal(changes(all, soundFrame(g)).call, "bonus");
+  g.teams[1].bonusAt = g.elapsed;
+  assert.equal(changes(before, me()).call, "bonus");
+  effect(g, "red");
+  assert.equal(changes(before, me()).call, "warn");
+  advance(g, 1100);
+  assert.equal(changes(before, me()).call, "stop");
+  before = me();
+  person.penalty = true;
+  assert.equal(changes(before, me()).call, "freeze");
+  before = me();
+  person.penalty = false;
+  person.frozen = g.elapsed + 2000;
+  effect(g, "go");
+  assert.equal(changes(before, me()).call, undefined);
+  before = me();
+  advance(g, 2100);
+  assert.ok(changes(before, me()).fx.includes("thaw"));
+  for (const name of ["turbo", "storm", "gift"]) {
+    before = me();
+    effect(g, name);
+    assert.equal(changes(before, me()).call, name);
+  }
+  before = me();
+  g.teams[1].finish = g.elapsed;
+  assert.equal(changes(before, me()).call, "finish");
+  assert.deepEqual(changes(me(), me()).fx, []);
+});

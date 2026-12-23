@@ -1,4 +1,5 @@
 import { updateTrack, preview } from "./motion.js";
+import { createSound } from "./sound.js";
 import { deer, landscape, colors } from "./art.js";
 const demo = location.pathname === "/preview";
 const studentDemo = demo && new URLSearchParams(location.search).get("player") === "1";
@@ -34,14 +35,11 @@ setupMotionControl();
 $("#world").innerHTML = landscape();
 let state,
   view = "",
-  lastSound = "",
   active = false,
   auto = false,
   seq = 0,
   buf = 0,
   toastTimer,
-  ctx,
-  muted = true,
   hostOK = false;
 const labels = {
   ready: "เตรียมตัว",
@@ -92,34 +90,11 @@ function confirmAction(text, fn) {
   };
   dialog.showModal();
 }
-function play(freq, duration = 0.12, delay = 0) {
-  if (!ctx || muted) return;
-  const osc = ctx.createOscillator(),
-    amp = ctx.createGain(),
-    t = ctx.currentTime + delay;
-  osc.type = "triangle";
-  osc.frequency.value = freq;
-  osc.connect(amp);
-  amp.connect(ctx.destination);
-  amp.gain.setValueAtTime(0.12, t);
-  amp.gain.exponentialRampToValueAtTime(0.001, t + duration);
-  osc.start(t);
-  osc.stop(t + duration);
-}
-function soundIcon() {
-  $("#sound").innerHTML = icon(muted ? "volume-x" : "volume-2");
-  $("#sound").title = muted ? "เปิดเสียง" : "ปิดเสียง";
-  $("#sound").setAttribute("aria-label", $("#sound").title);
-}
-soundIcon();
-$("#sound").onclick = () => {
-  ctx ??= new AudioContext();
-  ctx.resume();
-  muted = !muted;
-  soundIcon();
-  play(660);
-  play(990, 0.25, 0.12);
-};
+const sound = createSound({
+  role: admin ? "admin" : display || (demo && !studentDemo) ? "display" : "student",
+  preview: demo,
+  toast,
+});
 $("#full").onclick = async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -520,7 +495,7 @@ function push() {
     if (!socket.connected || state?.phase !== "race") return;
     buf = Math.min(buf + 1, 2);
   }
-  play(430 + buf * 70, 0.065);
+  sound.tap();
   if (!document.body.classList.contains("staticRace") && btn.dataset.light !== "red") {
     // React immediately while the distance still comes from the server.
     $(".sleigh")?.animate(
@@ -687,21 +662,7 @@ socket.on("state", (s) => {
     buf = 0;
   state = s;
   render(s);
-  const sound =
-    s.phase +
-    (s.signal || "") +
-    (s.signal === "ready" ? seconds(-s.elapsed) : "");
-  if (lastSound !== sound) {
-    lastSound = sound;
-    if (s.phase === "results")
-      [440, 554, 660, 880, 1108].forEach((f, i) => play(f, 0.4, i * 0.14));
-    else if (s.phase === "race")
-      play(
-        { ready: 480, red: 140, warn: 260, go: 880, turbo: 1100 }[s.signal] ||
-          660,
-        0.4,
-      );
-  }
+  sound.state(s);
 });
 socket.on("connect", () => {
   $("#status").textContent = "ออนไลน์";
@@ -718,6 +679,7 @@ socket.on("connect", () => {
   }
 });
 socket.on("disconnect", () => {
+  sound.state(null);
   $("#status").textContent = "เชื่อมต่อใหม่…";
   $("#status").className = "";
   active = false;
@@ -726,11 +688,12 @@ socket.on("disconnect", () => {
   if ($("#tap")) $("#tap").disabled = true;
 });
 socket.on("released", () => {
+  sound.state(null);
   localStorage.removeItem("seat");
   home();
   toast("ที่นั่งถูกย้ายหรือผู้จัดเปิดห้องใหม่แล้ว");
 });
-if(demo){$("#status").textContent="ตัวอย่าง";demoTap=preview(main,studentDemo ? player : null,simpleDemo)}
+if(demo){$("#status").textContent="ตัวอย่าง";demoTap=preview(main,studentDemo ? player : null,simpleDemo,sound.state)}
 else if (!display) home();
 else {
   main.className = "center";

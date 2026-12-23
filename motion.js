@@ -151,7 +151,7 @@ export function updateTrack(root, s) {
 }
 
 // Isolated preview, no connection to a live room or score writes.
-export function preview(main, showPlayer, simple = false) {
+export function preview(main, showPlayer, simple = false, onSound) {
   const states = ["go", "red", "turbo", "gift", "bonus", "storm"];
   const s = {
     run: "demo",
@@ -180,13 +180,16 @@ export function preview(main, showPlayer, simple = false) {
     main.innerHTML = `<section class="card"><div class="badge">REINDEER RACE</div><h2>ตัวอย่างสนามแข่ง</h2>
  <div class="controls">${states.map((a) => `<button data-demo="${a}">${a === "red" ? "ติดน้ำแข็ง" : labels[a]}</button>`).join("")}</div>
  <div class="arena"></div><p>สนามจำลอง • ไม่มีผลต่อคะแนนในห้องจริง</p>
+ <button class="soundTour"><i data-i="volume-2"></i> ลองฟังเพลงและเสียงประกาศ</button>
  <div class="demoLinks"><a class="tryStudent" href="/preview?player=1&amp;mode=normal">ลองโหมดปกติ →</a>
  <a class="tryStudent" href="/preview?player=1">ลองโหมดสมจริง →</a></div></section>`;
   }
   let mode = "go",
     start = performance.now(),
     last = start;
-  const buttons = main.querySelectorAll("button");
+  const buttons = main.querySelectorAll("[data-demo]");
+  const tour = main.querySelector(".soundTour");
+  if (tour) tour.onclick = () => document.querySelector("#mixButton").click();
   function show(next) {
     mode = next;
     start = performance.now();
@@ -241,6 +244,7 @@ export function preview(main, showPlayer, simple = false) {
     if (showPlayer) {
       showPlayer(s);
     } else updateTrack(main.querySelector(".arena"), s);
+    onSound?.(s);
   }, 100);
   return () => {
     const t = s.teams[0];

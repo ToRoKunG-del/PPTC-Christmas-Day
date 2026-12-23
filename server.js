@@ -106,7 +106,7 @@ app.get("/healthz", (req, res) =>
 app.get(["/", "/admin", "/display", "/play", "/preview"], (req, res) =>
   res.sendFile(root + "index.html"),
 );
-for (const file of ["app.js", "art.js", "style.css", "motion.js", "motion.css"])
+for (const file of ["app.js", "art.js", "style.css", "motion.js", "motion.css", "sound.js", "announcer.wav"])
   app.get("/" + file, (req, res) => res.sendFile(root + file));
 app.use(
   "/icons",
