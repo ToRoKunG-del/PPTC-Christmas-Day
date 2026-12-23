@@ -78,6 +78,33 @@ const labels = {
   bonus: "โบนัส +30 ม.",
 };
 
+// Sample the slide on both animation frames and server updates. A delayed
+// frame must never leave a team stranded in its previous lane.
+function slideLane(row, slot, now, animate) {
+  if (row.slotIndex === slot && !row.slideFrame) return;
+  if (row.slideFrame) cancelAnimationFrame(row.slideFrame);
+  if (row.slotIndex !== slot) {
+    row.slideFrom = row.laneY ?? slot;
+    row.slideStart = now;
+    row.slotIndex = slot;
+    row.style.zIndex = LANES - slot;
+    row.classList.toggle("offTrack", slot === LANES);
+    if (slot !== 0) row.classList.remove("leader");
+    row.setAttribute("aria-hidden", String(slot === LANES));
+  }
+  function draw() {
+    const p = animate && row.slideFrom !== slot
+      ? Math.min(1, (performance.now() - row.slideStart) / 260)
+      : 1;
+    const y = slot + (row.slideFrom - slot) * (1 - p) ** 3;
+    row.laneY = y;
+    row.style.transform = `translateY(calc(${y} * (100% + var(--lane-gap))))`;
+    row.style.visibility = p === 1 && slot === LANES ? "hidden" : "visible";
+    row.slideFrame = p < 1 && row.isConnected ? requestAnimationFrame(draw) : 0;
+  }
+  draw();
+}
+
 export function updateTrack(root, s) {
   if (!root || !s.target) return;
   // Students receive the same snapshot as the projector, with their own seat.
@@ -91,19 +118,14 @@ export function updateTrack(root, s) {
     root.innerHTML = teams.map(lane).join("");
   }
   root.classList.toggle("stopped", s.phase === "paused");
+  const now = performance.now();
+  const animate = s.phase === "race" && !document.body.classList.contains("staticRace");
   for (const [index, t] of teams.entries()) {
     const row = root.children[index];
     // A team's DOM and SVG remain mounted even when it drops below the cut.
     // Slot is unique even when multiple teams share a rank.
     const slot = s.me ? 0 : Math.min(t.slot ?? index, LANES);
-    if (row.slotIndex !== slot) {
-      row.slotIndex = slot;
-      row.style.setProperty("--slot", slot);
-      row.style.zIndex = LANES - slot;
-      row.classList.toggle("offTrack", slot === LANES);
-      if (slot !== 0) row.classList.remove("leader");
-      row.setAttribute("aria-hidden", String(slot === LANES));
-    }
+    if (!s.me) slideLane(row, slot, now, animate);
     if (slot === LANES) continue;
     if (slot === 0 && !s.me) row.classList.toggle("leader", t.d > 0);
     const iceCount = t.ice || 0,

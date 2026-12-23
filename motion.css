@@ -14,13 +14,8 @@
 }
 .standings > .heat {
   grid-area: 1/1;
-  transform: translateY(calc(var(--slot) * (100% + var(--lane-gap))));
-  transition:
-    transform 0.32s cubic-bezier(0.22, 0.72, 0.23, 1),
-    visibility 0.32s;
 }
 .standings .offTrack {
-  visibility: hidden;
   pointer-events: none;
 }
 .offTrack * {
