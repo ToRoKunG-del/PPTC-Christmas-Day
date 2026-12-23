@@ -1,6 +1,6 @@
 import { credit, validCount } from "./taps.js";
 import { randomUUID, randomInt } from "node:crypto";
-import { names, points, TEAM_SIZE, MAX_TEAMS, ranks } from "./teams.js";
+import { names, points, TEAM_SIZE, MAX_TEAMS, ranks, metersPerTap } from "./teams.js";
 export { names, points, order, ranks } from "./teams.js";
 function ensure(ok, msg) {
   if (!ok) throw Error(msg);
@@ -267,10 +267,11 @@ export function tap(g, p, b, clock = g.elapsed) {
   if (n <= 0) return 0;
   p.taps += n;
   if (g.round) p.total += n;
-  // Normalize by team size so smaller teams can compete fairly.
-  t.d +=
-    ((n * 5) / t.count) *
-    (g.signal === "turbo" ? 2 : g.signal === "storm" ? 0.5 : 1);
+  // All gains, including storm, are multiples of 1 / (2 * count) metres.
+  // Snap to that exact grid so nine solo taps on a three-player team reach 15.
+  const scale = 2 * t.count;
+  const gain = n * metersPerTap(t.count, g.signal);
+  t.d = Math.round((t.d + gain) * scale) / scale;
   if (g.signal === "gift" && !t.won) {
     t.gift += n;
     if (t.gift >= 10 * t.count) {

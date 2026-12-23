@@ -89,6 +89,44 @@ test("reject invalid plans without mutating existing settings", () => {
   setRounds(g, Array(99).fill({ meters: 99999, seconds: 5999 }));
   assert.equal(g.rounds.length, 99);
 });
+test("unequal teams gain five metres per person-wide tap and finish together", () => {
+  const rates = [0, 5, 2.5, 5 / 3, 1.25, 1];
+  for (const capacity of [3, 5, 7, 9]) {
+    const g = create(capacity, 2, "normal", [{ meters: 15, seconds: 30 }]);
+    for (let i = 0; i < capacity; i++) join(g, String(i), "P" + i);
+    start(g);
+    advance(g, 3000);
+    for (let seq = 1; seq <= 3; seq++) {
+      for (const t of g.teams) {
+        const members = g.players.filter((p) => p.team === t.i);
+        for (const p of members) {
+          const packet = { run: g.run, segment: g.sequence, seq, n: 1 };
+          assert.equal(tap(g, p, packet), 1);
+          if (seq === 1 && p === members[0]) assert.equal(t.d, rates[t.count]);
+        }
+        assert.equal(t.d, seq * 5);
+        assert.equal(t.finish, seq === 3 ? 2000 : null);
+      }
+      advance(g, 1000);
+    }
+    assert.equal(g.phase, "results");
+    assert.deepEqual(g.teams.map((t) => t.rank), [1, 1]);
+  }
+});
+
+test("turbo and storm scale equal effort equally across team sizes", () => {
+  const g = create(7, 2);
+  for (let i = 0; i < 7; i++) join(g, String(i), "P" + i);
+  start(g);
+  advance(g, 3000);
+  for (const [seq, signal, distance] of [[1, "storm", 7.5], [2, "turbo", 37.5]]) {
+    effect(g, signal);
+    for (const p of g.players)
+      assert.equal(tap(g, p, { run: g.run, segment: g.sequence, seq, n: 3 }), 3);
+    for (const t of g.teams) assert.equal(t.d, distance);
+  }
+});
+
 test("normal mode has uninterrupted, unmodified taps in practice and all three rounds", () => {
   const g = create(1, 1, "normal");
   const p = join(g, "solo", "Solo");

@@ -1,6 +1,6 @@
 import { TAP_LIMIT, BATCH_MS, MAX_BATCH, credit } from "./taps.js";
 import { updateTrack, preview, preloadField } from "./motion.js";
-import { TEAM_SIZE, MAX_TEAMS, LANES } from "./teams.js";
+import { TEAM_SIZE, MAX_TEAMS, LANES, metersPerTap } from "./teams.js";
 import { createSound } from "./sound.js";
 import { deer, landscape, colors } from "./art.js";
 const demo = location.pathname === "/preview";
@@ -541,6 +541,11 @@ function push() {
     duration: 110,
   });
 }
+function tapRate(count, signal) {
+  const meters = metersPerTap(count, signal);
+  const shown = Math.round(meters * 100) / 100;
+  return (shown === meters ? "" : "≈") + shown + " ม./ครั้ง";
+}
 function player(s) {
   const t = s.teams[s.me.team],
     k = s.phase + s.run + s.id + s.mode;
@@ -551,11 +556,11 @@ function player(s) {
     main.innerHTML = s.phase === "lobby"
       ? `<div class="pad card"><div class="badge">${s.me.name} • TEAM ${String(t.i + 1).padStart(2,"0")}</div>
         <h2>${t.name}</h2><div class="mini running">${deer(t.i)}</div><h2 id="number"></h2><p>รอผู้จัดเริ่มเกม</p>
-        <div class="guide"><strong>${modeName(s.mode)}</strong><br>
+        <div class="guide"><strong>${modeName(s.mode)}</strong><br><span id="teamRate"></span><br>
         ${s.mode === "normal" ? "กด TAP ต่อเนื่องจนถึงเส้นชัย" : "<b>GO</b> กดปุ่มให้ไว<br><b>STOP</b> หยุดทันที<br><b>×2</b> เร่งความเร็ว"}</div></div>`
       : `<section class="pad card cockpit">
         <div class="teamView">
-          <div class="row identity"><span>${s.me.name} · ทีม ${t.i + 1}</span><span>${roundLabel(s)} · ${modeName(s.mode)}</span></div>
+          <div class="row identity"><span>${s.me.name} · ${studentDemo ? "ทีม " + t.count + " คน" : "ทีม " + (t.i + 1)}</span><span>${roundLabel(s)} · ${modeName(s.mode)}</span></div>
           <div class="row teamLine"><h2>${t.name}</h2>
             <div id="position">${icon("trophy")}<span></span></div><strong id="timer"></strong>
           </div>
@@ -586,6 +591,7 @@ function player(s) {
   }
   if (s.phase === "lobby") {
     $("#number").textContent = `เข้าห้องแล้ว ${s.count} / ${s.capacity} คน`;
+    $("#teamRate").textContent = `ทีม ${t.count} คน • ระยะปกติ ${tapRate(t.count)}`;
     return;
   }
   const sig =
@@ -602,12 +608,13 @@ function player(s) {
   if (meter.dataset.distance !== String(t.d)) {
     const distance = Math.min(t.d, s.target);
     const pct = distance * 100 / s.target;
-    const left = Math.ceil(s.target - distance);
+    const shown = Math.round(distance * 100) / 100;
+    const left = Math.round((s.target - distance) * 100) / 100;
     meter.dataset.distance = t.d;
     meter.style.setProperty("--progress", pct + "%");
     meter.setAttribute("aria-valuenow", distance);
-    meter.setAttribute("aria-valuetext", Math.floor(distance) + " จาก " + s.target + " เมตร");
-    $("#dist").textContent = Math.floor(distance);
+    meter.setAttribute("aria-valuetext", shown + " จาก " + s.target + " เมตร");
+    $("#dist").textContent = shown;
     $("#percent").textContent = Math.floor(pct) + "%";
     $("#remaining").textContent = left ? "เหลืออีก " + left + " ม." : "ถึงเส้นชัยแล้ว!";
   }
@@ -628,9 +635,12 @@ function player(s) {
         ? "กดตอนแดง ติดน้ำแข็งรอบถัดไป 2 วิ"
         : cue(s, sig);
   const limitLabel = " • สูงสุด " + TAP_LIMIT + " ครั้ง/วินาที";
+  const rate = ["go", "turbo", "storm", "gift"].includes(sig)
+    ? " • " + tapRate(t.count, sig)
+    : "";
   $("#personal").textContent = studentDemo
-    ? "ลองกด " + s.me.taps + " ครั้ง • ไม่บันทึกคะแนน" + limitLabel
-    : "นับแล้ว " + s.me.taps + " ครั้ง" + limitLabel;
+    ? "ลองกด " + s.me.taps + " ครั้ง • ไม่บันทึกคะแนน" + rate + limitLabel
+    : "นับแล้ว " + s.me.taps + " ครั้ง" + rate + limitLabel;
 }
 function celebrate() {
   const rain = document.createElement("div");

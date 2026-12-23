@@ -1,5 +1,12 @@
 // Shared by the server, the live race screens and the offline preview.
 export const TEAM_SIZE = 5;
+// A team gains five metres when every member taps once at normal speed.
+export function metersPerTap(count, signal = "go") {
+  if (!count) return 0;
+  const multiplier = signal === "turbo" ? 2 : signal === "storm" ? 0.5 : 1;
+  return (TEAM_SIZE * multiplier) / count;
+}
+
 export const LANES = 8;
 export const names = [
   "Red Rocket",

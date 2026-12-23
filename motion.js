@@ -1,6 +1,6 @@
 import { warmField, updateField } from "./field.js";
 import { deer, colors } from "./art.js";
-import { names, ranks, LANES, TEAM_SIZE } from "./teams.js";
+import { names, ranks, LANES, TEAM_SIZE, metersPerTap } from "./teams.js";
 const repeat = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
 const pine = (x, h) => `<g transform="translate(${x} 74) scale(${h / 50})">
  <path fill="#20557b" d="M0-50L-11-28H-7L-17-14H-12L-22 0H22L12-14H17L7-28H11Z"/>
@@ -187,7 +187,7 @@ export function preview(main, showPlayer, simple = false, onSound) {
       i,
       rank: i + 1,
       d: simple ? 0 : 310 - 130 * i,
-      count: 1,
+      count: showPlayer ? TEAM_SIZE : 1,
       gift: 0,
     })),
   };
@@ -250,8 +250,8 @@ export function preview(main, showPlayer, simple = false, onSound) {
       show(states[(states.indexOf(mode) + 1) % states.length]);
     s.signal = mode === "red" || mode === "bonus" ? "go" : mode;
     for (const t of s.teams) {
-      t.ice = mode === "red" && t.i === 0 ? 1 : 0;
-      t.gift = Math.min(9, Math.floor((now - start) / 460));
+      t.ice = mode === "red" && t.i === 0 ? t.count : 0;
+      t.gift = Math.min(10 * t.count - 1, Math.floor(((now - start) * t.count) / 460));
       if (!t.ice && !(simple && t === lead))
         t.d +=
           dt *
@@ -274,7 +274,7 @@ export function preview(main, showPlayer, simple = false, onSound) {
     const t = s.teams[0];
     if (!s.me || t.ice) return;
     s.me.taps++;
-    t.d += mode === "turbo" ? 10 : mode === "storm" ? 2.5 : 5;
+    t.d += metersPerTap(t.count, mode);
   };
 }
 
