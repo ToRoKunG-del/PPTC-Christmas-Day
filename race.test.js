@@ -12,7 +12,81 @@ import {
   remove,
   raceTeams,
   setMode,
+  setRounds,
 } from "./race.js";
+test("single custom round, practice isolation, exact finish and no double score", () => {
+  const g = create(1, 1, "normal", [{ meters: 7, seconds: 35 }]);
+  const p = join(g, 0, "A");
+  start(g, true);
+  assert.deepEqual([g.target, g.limit], [200, 15000]);
+  advance(g, 18000);
+  start(g);
+  assert.deepEqual([g.target, g.limit], [7, 35000]);
+  advance(g, 3001);
+  tap(g, p, { n: 2, run: g.run, segment: g.sequence, seq: 1 });
+  advance(g, 100);
+  assert.equal(g.teams[0].d, 7);
+  assert.equal(g.teams[0].score, 100);
+  assert.equal(g.phase, "results");
+  assert.throws(() => start(g));
+  assert.throws(() => setRounds(g, [...g.rounds, g.rounds[0]]));
+});
+test("reconfigure future rounds, restore state and finish on the new final round", () => {
+  const g = create(1, 1, "realistic");
+  join(g, 0, "A");
+  const plan = [8, 45, 62, 24].map((seconds, i) => ({
+    meters: 200 + i * 100,
+    seconds,
+  }));
+  setRounds(g, plan.slice(0, 2));
+  start(g);
+  assert.throws(() => setRounds(g, plan));
+  advance(g, 10999);
+  assert.equal(g.phase, "race");
+  advance(g, 1);
+  assert.equal(g.phase, "results");
+  assert.throws(() => setRounds(g, plan.slice(0, 1)));
+  assert.throws(() => setRounds(g, [plan[1], plan[1]]));
+  setRounds(g, plan);
+  const saved = JSON.parse(JSON.stringify(g));
+  for (let i = 1; i < 4; i++) {
+    start(saved);
+    assert.equal(saved.target, plan[i].meters);
+    assert.equal(saved.limit, plan[i].seconds * 1000);
+    advance(saved, 3000 + saved.limit - 10);
+    if (i === 3) assert.equal(saved.signal, "turbo");
+    advance(saved, 10);
+    assert.equal(saved.phase, "results");
+  }
+  assert.deepEqual(
+    saved.results.map((r) => r.teams[0].earned),
+    [100, 100, 100, 200],
+  );
+  assert.throws(() => start(saved));
+});
+test("reject invalid plans without mutating existing settings", () => {
+  const g = create(1, 1);
+  const before = structuredClone(g.rounds);
+  for (const invalid of [
+    null,
+    [],
+    [null],
+    Array(100).fill(before[0]),
+    [{ meters: 0, seconds: 1 }],
+    { length: 1 },
+    [{ meters: 1.1, seconds: 4 }],
+    [{ meters: 40, seconds: 0 }],
+    [{ meters: 1, seconds: 6000 }],
+    [{ meters: 100000, seconds: 1 }],
+    [{ meters: 1, seconds: 1.5 }],
+  ]) {
+    assert.throws(() => setRounds(g, invalid));
+    assert.throws(() => create(1, 1, "normal", invalid));
+    assert.deepEqual(g.rounds, before);
+  }
+  setRounds(g, Array(99).fill({ meters: 99999, seconds: 5999 }));
+  assert.equal(g.rounds.length, 99);
+});
 test("normal mode has uninterrupted, unmodified taps in practice and all three rounds", () => {
   const g = create(1, 1, "normal");
   const p = join(g, "solo", "Solo");
@@ -32,7 +106,10 @@ test("normal mode has uninterrupted, unmodified taps in practice and all three r
       assert.equal(g.signal, "go");
       assert.equal(g.sequence, sequence);
       if (ms % 1000 === 0) {
-        assert.equal(tap(g, p, { run: g.run, segment: sequence, seq: ++n, n: 1 }), 1);
+        assert.equal(
+          tap(g, p, { run: g.run, segment: sequence, seq: ++n, n: 1 }),
+          1,
+        );
         assert.equal(g.teams[0].d, n * 5);
       }
       advance(g, 100);
@@ -64,7 +141,10 @@ test("change modes between rounds without replacing players or overwriting histo
   effect(g, "turbo");
   assert.equal(g.signal, "turbo");
   end(g);
-  assert.deepEqual(g.results.map(r => r.mode), ["normal", "realistic"]);
+  assert.deepEqual(
+    g.results.map((r) => r.mode),
+    ["normal", "realistic"],
+  );
   assert.equal(g.players[0], p);
   assert.equal(g.teams[0].score, 200);
 });
@@ -72,13 +152,13 @@ test("show partial and full ice only on the affected team until thaw", () => {
   const g = create(4, 2);
   for (let i = 0; i < 4; i++) join(g, i, "racer" + i);
   start(g);
-  const ice = () => raceTeams(g).map(t => t.ice);
+  const ice = () => raceTeams(g).map((t) => t.ice);
   assert.deepEqual(ice(), [0, 0]);
   advance(g, 3100);
   effect(g, "red");
   advance(g, 1100);
   advance(g, 500);
-  const teammates = g.players.filter(p => p.team === 0);
+  const teammates = g.players.filter((p) => p.team === 0);
   for (const [index, p] of teammates.entries()) {
     tap(g, p, { run: g.run, segment: g.sequence, seq: 1, n: 1 });
     assert.deepEqual(ice(), [index + 1, 0]);
@@ -191,7 +271,8 @@ test("gift only once per segment, reject stale batches and stop after finish", (
 });
 
 test("allow packet jitter but do not compound early-arrival credit", () => {
-  const g = create(1, 1), p = join(g, "tester", "PPTC");
+  const g = create(1, 1),
+    p = join(g, "tester", "PPTC");
   start(g);
   advance(g, 3100);
   let seq = 0;

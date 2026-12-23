@@ -56,6 +56,8 @@ const labels = {
   done: "เข้าเส้นชัย!",
 };
 const courses = ["รอบซ้อม", "หมู่บ้านคริสต์มาส", "ป่าหิมะ", "แสงเหนือ"];
+const courseName = round => round ? courses[1 + (round - 1) % 3] : courses[0];
+const roundLabel = s => s.round ? `รอบ ${s.round}/${s.roundCount ?? 3}` : courses[0];
 const modes = {
   normal: ["โหมดปกติ", "กดต่อเนื่อง ไม่มีเหตุการณ์พิเศษ"],
   realistic: ["โหมดสมจริง", "มีจังหวะหยุด เทอร์โบ ของขวัญ และพายุ"],
@@ -203,15 +205,98 @@ function command(action, data = {}) {
     if (err) toast(err);
   });
 }
+function roundEditor(root, rounds, completed = 0) {
+  root.innerHTML = `<div class="roundHead"><label>จำนวนรอบ
+    <input type="number" inputmode="numeric" min="${completed + 1}" max="99" value="${rounds.length}" required></label>
+    <div><strong class="totalTime"></strong><small>เวลารวมสูงสุด ไม่รวมพัก</small></div></div>
+    <div class="roundGrid roundTitles"><span>รอบ</span><span>ระยะ (เมตร)</span><span>นาที</span><span>วินาที</span></div>
+    <div class="roundList"></div>
+    <button class="copyRounds" type="button"></button>
+    <small class="roundNote"></small>`;
+  const count = root.querySelector("input");
+  const list = root.querySelector(".roundList");
+  const copy = root.querySelector(".copyRounds");
+  const draft = rounds.map(r => ({...r}));
+  function read() {
+    return [...list.children].map(row => {
+      const [m, min, sec] = row.querySelectorAll("input");
+      return { meters: m.valueAsNumber, seconds: min.valueAsNumber * 60 + sec.valueAsNumber };
+    });
+  }
+  function check() {
+    const plan = read();
+    let total = 0;
+    for (const [i, entry] of plan.entries()) {
+      const zero = entry.seconds === 0;
+      list.children[i].lastElementChild.setCustomValidity(zero ? "กำหนดเวลาอย่างน้อย 1 วินาที" : "");
+      total += entry.seconds;
+    }
+    root.querySelector(".totalTime").textContent = Number.isFinite(total) && total > 0 ? clock(total * 1000) : "–";
+    root.querySelector(".roundNote").textContent = plan.length > 1
+      ? "รอบสุดท้ายได้คะแนน ×2 • จบรอบเมื่อหมดเวลาหรือทุกทีมถึงเส้นชัย"
+      : "จบรอบเมื่อหมดเวลาหรือทุกทีมถึงเส้นชัย";
+  }
+  function draw() {
+    if (!count.validity.valid) return;
+    read().forEach((entry, i) => {draft[i] = entry;});
+    list.innerHTML = Array.from({length: count.valueAsNumber}, (_, i) => {
+      const r = draft[i] ?? draft[i - 1] ?? {meters: 800, seconds: 120};
+      draft[i] = r;
+      const field = (name, value, min, max) =>
+        `<input aria-label="รอบ ${i + 1} ${name}" type="number" inputmode="numeric" required min="${min}" max="${max}" value="${Number.isFinite(value) ? value : ""}" ${i < completed ? "disabled" : ""}>`;
+      return `<div class="roundGrid"><b>${i+1}</b>${field("ระยะทาง (เมตร)", r.meters, 1, 99999)}
+        ${field("นาที", Math.floor(r.seconds / 60), 0, 99)}
+        ${field("วินาที", r.seconds % 60, 0, 59)}</div>`;
+    }).join("");
+    copy.hidden = list.children.length <= completed + 1;
+    copy.textContent = `ใช้ค่ารอบ ${completed + 1} กับทุกรอบที่เหลือ`;
+    check();
+  }
+  count.oninput = draw;
+  list.oninput = check;
+  copy.onclick = () => {
+    const source = list.children[completed].querySelectorAll("input");
+    if (![...source].every(el => el.reportValidity())) return;
+    for (const row of [...list.children].slice(completed + 1)) {
+      row.querySelectorAll("input").forEach((field, i) => {field.value = source[i].value;});
+    }
+    check();
+  };
+  draw();
+  return read;
+}
+function editRounds(s) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "planDialog";
+  dialog.innerHTML = `<form><h2>ตั้งค่ารอบแข่งขัน</h2>
+    ${s.round ? `<p>แก้ไขได้ตั้งแต่รอบ ${s.round + 1} • คะแนนเดิมยังอยู่</p>` : ""}
+    <div class="plan"></div>
+    <div class="buttons"><button type="button">ยกเลิก</button><button class="red">บันทึกรอบ</button></div></form>`;
+  main.append(dialog);
+  const read = roundEditor(dialog.querySelector(".plan"), s.rounds, s.round);
+  dialog.onclose = () => dialog.remove();
+  dialog.querySelector("button[type=button]:not(.copyRounds)").onclick = () => dialog.close();
+  dialog.querySelector("form").onsubmit = e => {
+    e.preventDefault();
+    if (!socket.connected) return toast("การเชื่อมต่อขาดหาย");
+    socket.emit("command", {id: s.id, action: "rounds", rounds: read()}, err => {
+      dialog.close();
+      toast(err || "บันทึกรอบแล้ว");
+    });
+  };
+  dialog.showModal();
+}
 function config() {
   main.className = "center";
-  main.innerHTML = `<form class="card setup"><div class="badge">RACE SETUP</div><h2>ตั้งค่าห้องแข่งขัน</h2>
+  main.innerHTML = `<form class="card setup"><div class="badge">RACE SETUP</div><h2>ตั้งค่าห้องแข่งขัน</h2><div class="setupColumns"><div class="seatSettings">
  <label>จำนวนผู้เล่น (1–80 คน)<input id="capacity" type="number" inputmode="numeric" min="1" max="80" required placeholder="กรอกจำนวนผู้เล่น"></label>
  <label>จำนวนทีม<select id="teamCount"></select></label><p id="summary"></p>
  ${modePicker("normal", "โหมดการแข่งขัน")}
+ </div><div class="plan"></div></div>
  <button class="red large">สร้างห้อง ${icon("arrow-right")}</button>
  <a href="/preview" target="_blank" rel="noopener">ดูตัวอย่างสนามแข่ง</a>
  <button class="sub" type="button" id="cancel">${state?.id ? "กลับ" : "ออกจากระบบ"}</button></form>`;
+  const readRounds = roundEditor($(".plan"), [800, 1000, 1200].map(meters => ({meters, seconds:120})));
   $("#capacity").oninput = () => {
     const n = Number($("#capacity").value);
     const list = $("#teamCount");
@@ -254,6 +339,7 @@ function config() {
         capacity: +$("#capacity").value,
         teams: +$("#teamCount").value,
         mode: $("input[name=raceMode]:checked").value,
+        rounds: readRounds(),
         previous: state.id,
       });
     };
@@ -269,22 +355,24 @@ function adminView(s) {
     config();
     return;
   }
-  const k = [s.id, s.phase, s.round, s.capacity, s.mode].join("-");
+  const k = [s.id, s.phase, s.round, s.capacity, s.mode, JSON.stringify(s.rounds)].join("-");
   if (view !== k) {
     view = k;
     main.className = "control";
     const lobby = s.phase === "lobby",
       racing = ["race", "paused"].includes(s.phase);
+    const next = !racing && s.rounds?.[s.round];
     main.innerHTML = `<div class="bar"><h2>ห้อง <em>${s.code}</em></h2><a target="_blank" rel="noopener" href="/display">${icon("monitor")} เปิดจอสนามแข่ง</a>
   <button id="new">สร้างห้องใหม่</button><button id="closeRoom">ปิดห้อง</button><button id="logout">ออกจากระบบ</button></div>
-  ${lobby || (s.phase === "results" && s.round < 3) ? modePicker(s.mode, lobby ? "โหมดการแข่งขัน" : "โหมดรอบถัดไป") : ""}
+  ${next ? `<div class="bar planBar"><span>รอบ ${s.round+1}/${s.roundCount} • ${courseName(s.round+1)} • ${next.meters} ม. • ${clock(next.seconds*1000)} นาที</span><button id="editRounds">ตั้งค่ารอบแข่งขัน</button></div>
+    ${modePicker(s.mode, lobby ? "โหมดการแข่งขัน" : "โหมดรอบถัดไป")}` : ""}
   <div class="panel card"><div><h2 id="count"></h2><p id="database"></p></div>
   ${
     lobby
       ? `<button data-act="practice">ซ้อม 15 วิ</button><button class="red" data-act="start">เริ่มรอบ 1</button>`
       : racing
         ? `<strong id="phase"></strong><button data-act="pause">${s.phase === "race" ? "หยุดชั่วคราว" : "เล่นต่อ"}</button><button class="red" id="end">จบรอบ</button>`
-        : s.round < 3
+        : next
           ? `<button data-act="start" class="red">เริ่มรอบ ${s.round + 1}</button>`
           : "<strong>จบการแข่งขัน</strong>"
   }</div>
@@ -301,6 +389,7 @@ function adminView(s) {
       sessionStorage.removeItem("pin");
       location.assign("/");
     };
+    if ($("#editRounds")) $("#editRounds").onclick = () => editRounds(s);
     if ($("#end"))
       $("#end").onclick = () =>
         confirmAction("จบรอบและยืนยันผลตามระยะทางตอนนี้?", () => command("end"));
@@ -323,7 +412,7 @@ function adminView(s) {
   }[s.db];
   if ($("#phase"))
     $("#phase").textContent =
-      `${courses[s.round]} • ${modeName(s.mode)} • ${labels[phase(s)]} • ${clock(s.limit - Math.max(0, s.elapsed))}`;
+      `${roundLabel(s)} • ${s.target} ม. • ${modeName(s.mode)} • ${labels[phase(s)]} • ${clock(s.limit - Math.max(0, s.elapsed))}`;
   updateTrack($(".arena"),s);
   const markup = s.teams
     .map(
@@ -353,7 +442,7 @@ function adminView(s) {
   $("#history").innerHTML = s.results
     .map(
       (r) =>
-        `<p>รอบ ${r.round} • ${modeName(r.mode)} • ${r.teams
+        `<p>รอบ ${r.round} • ${s.rounds[r.round-1].meters} ม. • ${clock(s.rounds[r.round-1].seconds*1000)} • ${modeName(r.mode)} • ${r.teams
           .filter((t) => t.rank === 1)
           .map((t) => t.name)
           .join(" / ")} ชนะ</p>`,
@@ -376,9 +465,9 @@ function track(s) {
   const k = s.id + s.run;
   if (k !== view) {
     main.className = "course";
-    main.innerHTML = `<div class="racebar"><div>${icon("flag")} ${courses[s.round]} · ${s.target} ม.</div><div class="statusLight" id="signal"></div><strong id="timer"></strong></div>
+    main.innerHTML = `<div class="racebar"><div>${icon("flag")} ${courseName(s.round)} · ${s.target} ม.</div><div class="statusLight" id="signal"></div><strong id="timer"></strong></div>
   <div class="arena"></div>
-   <div class="bottom">${modeName(s.mode)} <span id="cue"></span> <strong>${s.round ? "ROUND 0" + s.round + " / 03" : "PRACTICE"}</strong></div>`;
+   <div class="bottom">${modeName(s.mode)} <span id="cue"></span> <strong>${roundLabel(s)}</strong></div>`;
     view = k;
   }
   const sig = phase(s);
@@ -457,7 +546,7 @@ function player(s) {
         ${s.mode === "normal" ? "กด TAP ต่อเนื่องจนถึงเส้นชัย" : "<b>GO</b> กดปุ่มให้ไว<br><b>STOP</b> หยุดทันที<br><b>×2</b> เร่งความเร็ว"}</div></div>`
       : `<section class="pad card cockpit">
         <div class="teamView">
-          <div class="row identity"><span>${s.me.name} · ทีม ${t.i + 1}</span><span>${courses[s.round]} · ${modeName(s.mode)}</span></div>
+          <div class="row identity"><span>${s.me.name} · ทีม ${t.i + 1}</span><span>${roundLabel(s)} · ${modeName(s.mode)}</span></div>
           <div class="row teamLine"><h2>${t.name}</h2>
             <div id="position">${icon("trophy")}<span></span></div><strong id="timer"></strong>
           </div>
@@ -547,7 +636,7 @@ function celebrate() {
   setTimeout(() => rain.remove(), 8500);
 }
 function results(s) {
-  const final = s.round === 3;
+  const final = s.round === s.roundCount;
   const teams = [...s.teams].sort((a, b) =>
     final ? b.score - a.score || a.rank - b.rank : a.rank - b.rank,
   );
@@ -562,7 +651,7 @@ function results(s) {
  <p>${final ? "จบการแข่งขัน • Merry Christmas!" : "คะแนนสะสม • รอผู้จัดเริ่มรอบถัดไป"}</p></div>`;
 }
 function render(s) {
-  document.body.dataset.round = s.round || 0;
+  document.body.dataset.round = s.round ? 1 + (s.round - 1) % 3 : 0;
   if (admin) {
     if (hostOK) adminView(s);
     return;
@@ -572,7 +661,7 @@ function render(s) {
     if (k !== view) {
       view = k;
       results(s);
-      if (s.round === 3) celebrate();
+      if (s.round === s.roundCount) celebrate();
     }
     return;
   }

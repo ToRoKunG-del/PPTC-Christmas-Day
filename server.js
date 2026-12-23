@@ -14,6 +14,8 @@ import {
   advance,
   raceTeams,
   setMode,
+  setRounds,
+  defaultRounds,
 } from "./race.js";
 import { tap } from "./race.js";
 import { fileURLToPath } from "node:url";
@@ -56,6 +58,7 @@ if (db) {
   game = (await store()) || null;
   if (game?.archived) game = null;
   if (game) game.mode ??= "realistic";
+  if (game) game.rounds ??= defaultRounds();
   if (game?.phase === "race") game.phase = "paused";
 }
 const queue = new Map();
@@ -173,6 +176,7 @@ function info() {
     capacity,
     teams: raceTeams(game),
     mode: game.mode,
+    roundCount: game.rounds.length,
     run,
     elapsed,
     signal,
@@ -205,6 +209,7 @@ function sendAll() {
     players: roster(),
     db: healthy ? "ready" : db ? "retry" : "memory",
     results: game?.results,
+    rounds: game?.rounds,
   });
   for (const socket of online.values()) {
     const p = user(socket);
@@ -233,7 +238,7 @@ function drop(p) {
 function command(b) {
   if (b.action === "create") {
     if (game && game.id !== b.previous) throw Error("ข้อมูลห้องเปลี่ยนแล้ว");
-    const next = create(b.capacity, b.teams, b.mode);
+    const next = create(b.capacity, b.teams, b.mode, b.rounds);
     if (game) {
       save();
       game.players.forEach(drop);
@@ -242,6 +247,9 @@ function command(b) {
   } else {
     if (!game || b.id !== game.id) throw Error("ไม่พบห้อง");
     switch (b.action) {
+      case "rounds":
+        setRounds(game, b.rounds);
+        break;
       case "mode":
         setMode(game, b.mode);
         break;

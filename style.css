@@ -1086,3 +1086,161 @@ body[data-round="3"] .land {
     font-size: 12px;
   }
 }
+
+/* Teacher's round settings */
+form.setup {
+  width: min(94vw, 880px);
+  gap: 12px;
+}
+.setupColumns {
+  display: grid;
+  grid-template-columns: 1fr 1.07fr;
+  gap: 24px;
+  align-items: start;
+}
+.seatSettings {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.seatSettings p {
+  font-size: 14px;
+}
+.plan {
+  min-width: 0;
+  padding: 14px;
+  background: #051a39ad;
+  border: 1px solid #77cffe45;
+  border-radius: 18px;
+}
+.roundHead {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.roundHead label {
+  width: 36%;
+  font-size: 16px;
+  color: #fff;
+}
+.plan input {
+  height: 40px;
+  margin: 0;
+  padding: 4px 6px;
+  text-align: center;
+  border-radius: 10px;
+  font-size: 17px;
+}
+.roundHead input {
+  margin-top: 5px;
+}
+.roundHead div {
+  text-align: right;
+}
+.roundHead strong {
+  font: 28px L;
+  color: #ffe37c;
+}
+.plan small {
+  font-size: 13px;
+  display: block;
+}
+.roundGrid {
+  display: grid;
+  grid-template-columns: 34px 1.45fr 1fr 1fr;
+  align-items: center;
+  text-align: center;
+  gap: 7px;
+}
+.roundTitles {
+  font-size: 14px;
+  color: #bfe8ff;
+  padding-bottom: 4px;
+}
+.roundList {
+  max-height: min(38svh, 322px);
+  overflow: auto;
+  scroll-padding: 5px;
+  padding: 4px 0;
+}
+.roundList .roundGrid + .roundGrid {
+  margin-top: 7px;
+}
+.roundGrid b {
+  font: 18px L;
+  color: var(--yellow);
+}
+.roundGrid input:disabled {
+  background: #20436f;
+  color: #bde5ff;
+  border-color: #38608a;
+}
+.roundGrid input:invalid,
+.roundHead input:invalid {
+  border-color: #ff6772;
+  background: #ffe4e4;
+}
+.copyRounds {
+  font-size: 14px;
+  margin: 10px 0 0;
+  width: 100%;
+  padding: 7px;
+}
+.copyRounds[hidden] {
+  display: none;
+}
+.roundNote {
+  margin-top: 10px;
+  color: #bcdfff;
+}
+.planDialog {
+  width: min(94vw, 480px);
+  max-height: 92svh;
+  padding: 19px;
+}
+.planDialog form {
+  gap: 12px;
+}
+.planDialog p,
+.planDialog .buttons {
+  justify-content: center;
+  text-align: center;
+}
+.planBar span {
+  color: var(--yellow);
+}
+#editRounds {
+  background: #176a79;
+  border-color: #6df8d5;
+}
+@media (max-width: 760px) {
+  form.setup {
+    width: min(94vw, 460px);
+  }
+  .setupColumns {
+    grid-template-columns: 1fr;
+    gap: 15px;
+  }
+  .plan {
+    padding: 10px;
+  }
+  .roundGrid {
+    grid-template-columns: 28px 1.45fr 1fr 1fr;
+    gap: 5px;
+  }
+  .roundGrid input {
+    min-width: 0;
+    padding: 2px;
+  }
+  .roundTitles {
+    font-size: 12px;
+  }
+  .planDialog {
+    padding: 12px;
+  }
+  .planBar {
+    justify-content: center;
+  }
+}

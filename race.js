@@ -16,16 +16,57 @@ function ensure(ok, msg) {
 function checkMode(mode) {
   ensure(mode === "normal" || mode === "realistic", "กรุณาเลือกโหมดการแข่งขัน");
 }
+export function defaultRounds() {
+  return [800, 1000, 1200].map((meters) => ({ meters, seconds: 120 }));
+}
+function validateRounds(rounds) {
+  ensure(
+    Array.isArray(rounds) && rounds.length >= 1 && rounds.length <= 99,
+    "กำหนดจำนวนรอบได้ 1–99 รอบ",
+  );
+  return rounds.map((row, i) => {
+    const { meters, seconds } = row ?? {};
+    ensure(
+      Number.isInteger(meters) && meters >= 1 && meters <= 99999,
+      `รอบ ${i + 1} ระบุระยะทาง 1–99,999 เมตร`,
+    );
+    ensure(
+      Number.isInteger(seconds) && seconds >= 1 && seconds <= 5999,
+      `รอบ ${i + 1} ระบุเวลา 1 วินาที ถึง 99 นาที 59 วินาที`,
+    );
+    return { meters, seconds };
+  });
+}
+function canConfigure(g) {
+  return (
+    g.phase === "lobby" || (g.phase === "results" && g.round < g.rounds.length)
+  );
+}
+export function setRounds(g, rounds) {
+  ensure(canConfigure(g), "แก้ไขได้ก่อนเริ่มรอบเท่านั้น");
+  const next = validateRounds(rounds);
+  ensure(next.length > g.round, "ต้องมีรอบที่ยังไม่เริ่มอย่างน้อย 1 รอบ");
+  for (let i = 0; i < g.round; i++) {
+    ensure(
+      next[i].meters === g.rounds[i].meters &&
+        next[i].seconds === g.rounds[i].seconds,
+      "เปลี่ยนรอบที่แข่งจบแล้วไม่ได้",
+    );
+  }
+  g.rounds = next;
+}
 export function setMode(g, mode) {
   checkMode(mode);
-  ensure(
-    g.phase === "lobby" || (g.phase === "results" && g.round < 3),
-    "เปลี่ยนโหมดได้ก่อนเริ่มรอบเท่านั้น",
-  );
+  ensure(canConfigure(g), "เปลี่ยนโหมดได้ก่อนเริ่มรอบเท่านั้น");
   g.mode = mode;
 }
 // Clients and saved rooms from before mode selection used the full event schedule.
-export function create(capacity, teamCount, mode = "realistic") {
+export function create(
+  capacity,
+  teamCount,
+  mode = "realistic",
+  rounds = defaultRounds(),
+) {
   checkMode(mode);
   ensure(
     Number.isInteger(capacity) && capacity >= 1 && capacity <= 80,
@@ -44,6 +85,7 @@ export function create(capacity, teamCount, mode = "realistic") {
     capacity,
     phase: "lobby",
     mode,
+    rounds: validateRounds(rounds),
     round: 0,
     players: [],
     results: [],
@@ -86,7 +128,7 @@ export function remove(g, id) {
 }
 export function start(g, practice = false) {
   ensure(
-    g.phase === "lobby" || (g.phase === "results" && g.round < 3 && !practice),
+    canConfigure(g) && (!practice || g.phase === "lobby"),
     "ยังเริ่มรอบใหม่ไม่ได้",
   );
   ensure(
@@ -94,6 +136,9 @@ export function start(g, practice = false) {
     "รอผู้เล่นให้ครบ หรือปรับจำนวนก่อนเริ่ม",
   );
   if (!practice) g.round++;
+  const course = practice
+    ? { meters: 200, seconds: 15 }
+    : g.rounds[g.round - 1];
   Object.assign(g, {
     phase: "race",
     run: randomUUID(),
@@ -101,8 +146,8 @@ export function start(g, practice = false) {
     signal: "ready",
     from: -3000,
     until: 0,
-    target: [200, 800, 1000, 1200][g.round],
-    limit: practice ? 15000 : 120000,
+    target: course.meters,
+    limit: course.seconds * 1000,
     manual: null,
     sequence: 0,
   });
@@ -141,7 +186,12 @@ function schedule(g) {
         : x < 9000
           ? ["red", 9000]
           : ["turbo", 15000];
-  if (g.round === 3 && x >= 105000) return ["turbo", 120000];
+  // Keep the final sprint proportional on short courses.
+  const sprint =
+    g.round === g.rounds.length
+      ? g.limit - Math.min(15000, g.limit / 8)
+      : g.limit;
+  if (x >= sprint) return ["turbo", g.limit];
   const cycle = Math.floor(x / 30000) * 30000;
   const events = [
     [8000, "go"],
@@ -150,13 +200,10 @@ function schedule(g) {
     [16000, "go"],
     [21000, g.round > 1 ? "turbo" : "go"],
     [26000, g.round > 1 ? "gift" : "go"],
-    [30000, g.round === 3 ? "storm" : "go"],
+    [30000, g.round >= 3 ? "storm" : "go"],
   ];
   const [end, sig] = events.find(([end]) => x < end + cycle);
-  return [
-    sig,
-    Math.min(cycle + end, g.round === 3 && x < 105000 ? 105000 : g.limit),
-  ];
+  return [sig, Math.min(cycle + end, sprint)];
 }
 function signal(g) {
   if (g.manual && g.elapsed >= g.manual.end) g.manual = null;
@@ -184,7 +231,7 @@ function signal(g) {
     g.from = g.elapsed;
     g.sequence++;
   }
-  g.until = until;
+  g.until = Math.min(until, g.limit);
 }
 export function effect(g, name) {
   ensure(g.mode !== "normal", "โหมดปกติไม่มีเหตุการณ์พิเศษ");
@@ -256,9 +303,10 @@ export function tap(g, p, b, clock = g.elapsed) {
 // Share only counts with spectators. Ice can affect just part of a team.
 export function raceTeams(g) {
   if (!["race", "paused"].includes(g.phase)) return g.teams;
-  const teams = g.teams.map(t => ({ ...t, ice: 0 }));
+  const teams = g.teams.map((t) => ({ ...t, ice: 0 }));
   for (const p of g.players) {
-    if (p.penalty || (g.elapsed >= 0 && p.frozen > g.elapsed)) teams[p.team].ice++;
+    if (p.penalty || (g.elapsed >= 0 && p.frozen > g.elapsed))
+      teams[p.team].ice++;
   }
   return teams;
 }
@@ -281,10 +329,16 @@ export function end(g) {
     return;
   }
   for (const t of g.teams) {
-    t.earned = points[t.rank - 1] * (g.round === 3 ? 2 : 1);
+    t.earned =
+      points[t.rank - 1] *
+      (g.rounds.length > 1 && g.round === g.rounds.length ? 2 : 1);
     t.score += t.earned;
   }
-  g.results.push({ round: g.round, mode: g.mode, teams: structuredClone(g.teams) });
+  g.results.push({
+    round: g.round,
+    mode: g.mode,
+    teams: structuredClone(g.teams),
+  });
   g.phase = "results";
   g.signal = "";
 }

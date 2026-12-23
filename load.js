@@ -45,7 +45,10 @@ try {
   assert.equal(await a.emitWithAck("admin", pin), null);
   const cmd = (action, extra = {}) =>
     a.emitWithAck("command", { action, id: a.state?.id, ...extra });
-  assert.equal(await cmd("create", { capacity: 80, teams: 8, mode: "realistic" }), null);
+  assert.equal(
+    await cmd("create", { capacity: 80, teams: 8, mode: "realistic" }),
+    null,
+  );
   await check(() => a.state?.code);
   const players = Array.from({ length: 80 }, socket);
   const details = players.map((s, i) => ({
@@ -66,11 +69,32 @@ try {
     }),
   );
   assert.ok(await players[0].emitWithAck("command", { action: "start" }));
-  assert.ok(await players[0].emitWithAck("command", { action: "mode", mode: "normal" }));
+  assert.ok(
+    await players[0].emitWithAck("command", { action: "mode", mode: "normal" }),
+  );
+  const rounds = [
+    { meters: 450, seconds: 31 },
+    { meters: 750, seconds: 65 },
+  ];
+  assert.ok(
+    await players[0].emitWithAck("command", { action: "rounds", rounds }),
+  );
+  assert.equal(await cmd("rounds", { rounds }), null);
+  await check(
+    () => screen.state.roundCount === 2 && a.state.rounds.length === 2,
+  );
   assert.equal(await cmd("mode", { mode: "normal" }), null);
-  await check(() => screen.state.mode === "normal" && players.every(s => s.state?.mode === "normal"));
+  await check(
+    () =>
+      screen.state.mode === "normal" &&
+      players.every((s) => s.state?.mode === "normal"),
+  );
   assert.equal(await cmd("start"), null);
   await check(() => players.every((s) => s.state?.signal === "go"));
+  assert.ok(
+    players.every((s) => s.state.target === 450 && s.state.limit === 31000),
+  );
+  assert.ok(await cmd("rounds", { rounds }));
   assert.ok(await cmd("effect", { name: "red" }));
   assert.ok(await cmd("mode", { mode: "realistic" }));
   const samples = [];
@@ -99,8 +123,25 @@ try {
   await cmd("end");
   await check(() => screen.state?.phase === "results");
   assert.equal(await cmd("mode", { mode: "realistic" }), null);
-  await check(() => screen.state.mode === "realistic" && replacement.state.mode === "realistic");
+  await check(
+    () =>
+      screen.state.mode === "realistic" &&
+      replacement.state.mode === "realistic",
+  );
   assert.equal(a.state.results[0].mode, "normal");
+  assert.equal(
+    await cmd("rounds", { rounds: [rounds[0], { meters: 123, seconds: 2 }] }),
+    null,
+  );
+  assert.equal(await cmd("start"), null);
+  await check(
+    () =>
+      screen.state?.round === 2 &&
+      screen.state?.target === 123 &&
+      screen.state?.limit === 2000,
+  );
+  await check(() => screen.state?.phase === "results");
+  assert.ok(await cmd("start"));
   console.log(
     "80 players + admin + display. Rejected #81. Verified 1,280 taps, 80m per team, reconnect and results. Local batch p95:",
     Math.ceil(samples.sort((a, b) => a - b)[1215]),
