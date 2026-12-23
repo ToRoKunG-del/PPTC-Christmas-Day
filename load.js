@@ -46,7 +46,7 @@ try {
   const cmd = (action, extra = {}) =>
     a.emitWithAck("command", { action, id: a.state?.id, ...extra });
   assert.equal(
-    await cmd("create", { capacity: 80, teams: 8, mode: "realistic" }),
+    await cmd("create", { capacity: 80, teams: 16, mode: "realistic" }),
     null,
   );
   await check(() => a.state?.code);
@@ -62,6 +62,9 @@ try {
     ),
   );
   await check(() => screen.state?.online === 80);
+  assert.equal(screen.state.teams.length, 16);
+  assert.ok(screen.state.teams.every((t) => t.count === 5));
+  assert.ok(await cmd("resize", { capacity: 81 }));
   assert.ok(
     await socket().emitWithAck("enter", {
       ...details[0],
@@ -115,6 +118,20 @@ try {
     await delay(Math.max(0, 265 + begin - performance.now()));
   }
   await check(() => screen.state.teams.every((t) => t.d === 80));
+  const challenger = screen.state.teams.find((t) => t.slot === 8);
+  const seat = players.slice(1).find((p) => p.state.me.team === challenger.i);
+  assert.equal(
+    await seat.emitWithAck("tap", {
+      seq: 17,
+      n: 1,
+      segment: seat.state.sequence,
+      run: seat.state.run,
+    }),
+    1,
+  );
+  await check(() => screen.state.teams[challenger.i].slot === 0);
+  assert.equal(screen.state.teams[challenger.i].rank, 1);
+  assert.equal(screen.state.teams.filter((t) => t.slot < 8).length, 8);
   assert.equal(await cmd("pause"), null);
   players[0].disconnect();
   const replacement = socket();
@@ -143,7 +160,7 @@ try {
   await check(() => screen.state?.phase === "results");
   assert.ok(await cmd("start"));
   console.log(
-    "80 players + admin + display. Rejected #81. Verified 1,280 taps, 80m per team, reconnect and results. Local batch p95:",
+    "16 teams of 5 + admin + display. Rejected #81. Verified 1,280 taps, 80m per team, a move from slot 9 to 1, reconnect and results. Local batch p95:",
     Math.ceil(samples.sort((a, b) => a - b)[1215]),
     "ms",
   );

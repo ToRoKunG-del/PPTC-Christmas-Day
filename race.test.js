@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { colors, names, ranks, points } from "./teams.js";
 import {
   create,
   join,
@@ -172,17 +173,64 @@ test("show partial and full ice only on the affected team until thaw", () => {
 });
 test("all capacities 1 to 80, even distribution, duplicate joins and hard cap", () => {
   for (let n = 1; n <= 80; n++) {
-    const g = create(n, Math.min(n, 8));
+    const g = create(n, Math.min(n, 16));
     for (let i = 0; i < n; i++) join(g, i, "p" + i);
     const sizes = g.teams.map((t) => t.count);
+    assert.ok(Math.max(...sizes) <= 5);
     assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1);
     assert.throws(() => join(g, n, "extra"));
     assert.equal(join(g, 0, "test"), g.players[0]);
     remove(g, g.players[0].id);
     join(g, n, "extra");
   }
-  assert.throws(() => create(81, 8));
-  assert.throws(() => create(80, 7));
+  assert.throws(() => create(81, 16));
+  assert.throws(() => create(80, 15));
+  assert.throws(() => create(80, 17));
+  assert.throws(() => create(41, 8));
+  assert.equal(create(40, 8).teams.length, 8);
+});
+test("sixteen distinct teams, stable ties at the cut and finish-time tiebreaks", () => {
+  const g = create(80, 16);
+  for (const list of [names, colors, points])
+    assert.equal(new Set(list).size, 16);
+  for (let i = 0; i < 80; i++) join(g, i, "racer" + i);
+  assert.ok(g.teams.every((t) => t.count === 5));
+  start(g);
+  const members = g.players.map((p) => p.team);
+  const visible = () =>
+    g.teams
+      .filter((t) => t.slot < 8)
+      .sort((a, b) => a.slot - b.slot)
+      .map((t) => t.i);
+  g.teams.forEach((t, i) => (t.d = 100 - i));
+  ranks(g.teams);
+  assert.deepEqual(visible(), [0, 1, 2, 3, 4, 5, 6, 7]);
+  g.teams[8].d = 93.5;
+  pause(g);
+  assert.deepEqual(visible(), [0, 1, 2, 3, 4, 5, 6, 8]);
+  pause(g);
+  g.teams[7].d = 93.5;
+  ranks(g.teams);
+  assert.equal(g.teams[8].rank, 8);
+  assert.equal(g.teams[7].rank, 8);
+  assert.equal(visible()[7], 8);
+  g.teams[0].d = g.teams[15].d = g.target;
+  g.teams[15].finish = 1000;
+  g.teams[0].finish = 1050;
+  ranks(g.teams);
+  assert.equal(visible()[0], 15);
+  assert.equal(g.teams[15].rank, 1);
+  assert.deepEqual(
+    g.players.map((p) => p.team),
+    members,
+  );
+  assert.ok(g.teams.every((t, i) => t.i === i));
+  g.teams[7].d = 93;
+  end(g);
+  assert.deepEqual(
+    g.teams.map((t) => t.score).sort((a, b) => b - a),
+    points,
+  );
 });
 test("tap limits, red, grace, freeze, turbo, pause and restore", () => {
   const g = create(1, 1),

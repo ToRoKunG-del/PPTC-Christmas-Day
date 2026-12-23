@@ -1,14 +1,6 @@
 const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
-export const colors = [
-  "#ff5059",
-  "#40a5ff",
-  "#31dc9b",
-  "#ffcf39",
-  "#b994ff",
-  "#ff9141",
-  "#ff82cb",
-  "#e1f7ff",
-];
+import { colors } from "./teams.js";
+export { colors };
 const star = (x, y, k) =>
   '<path transform="translate(' +
   x +

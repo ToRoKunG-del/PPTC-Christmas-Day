@@ -1,4 +1,5 @@
 import { updateTrack, preview } from "./motion.js";
+import { TEAM_SIZE, MAX_TEAMS, LANES } from "./teams.js";
 import { createSound } from "./sound.js";
 import { deer, landscape, colors } from "./art.js";
 const demo = location.pathname === "/preview";
@@ -269,7 +270,8 @@ function config() {
  ${modePicker("normal", "โหมดการแข่งขัน")}
  </div><div class="plan"></div></div>
  <button class="red large">สร้างห้อง ${icon("arrow-right")}</button>
- <a href="/preview" target="_blank" rel="noopener">ดูตัวอย่างสนามแข่ง</a>
+ <div class="demoLinks"><a href="/preview" target="_blank" rel="noopener">ดูตัวอย่างสนามแข่ง</a>
+ <a href="/preview?teams=16" target="_blank" rel="noopener">ดูตัวอย่าง 16 ทีม</a></div>
  <button class="sub" type="button" id="cancel">${state?.id ? "กลับ" : "ออกจากระบบ"}</button></form>`;
   const readRounds = roundEditor($(".plan"), [800, 1000, 1200].map(meters => ({meters, seconds:120})));
   $("#capacity").oninput = () => {
@@ -280,14 +282,13 @@ function config() {
       $("#summary").textContent = "สูงสุด 80 คน";
       return;
     }
-    const min = n === 1 ? 1 : Math.max(2, Math.ceil(n / 10)),
-      max = Math.min(n, 8);
+    const min = n === 1 ? 1 : Math.max(2, Math.ceil(n / TEAM_SIZE)),
+      max = Math.min(n, MAX_TEAMS);
     list.innerHTML = Array.from(
       { length: max - min + 1 },
       (_, i) => `<option value="${i + min}">${i + min} ทีม</option>`,
     ).join("");
-    list.value = Math.max(min, Math.ceil(n / 5));
-    if (!list.value) list.value = max;
+    list.value = min;
     list.onchange = () => {
       const t = Number(list.value);
       $("#summary").textContent =
@@ -351,9 +352,9 @@ function adminView(s) {
           ? `<button data-act="start" class="red">เริ่มรอบ ${s.round + 1}</button>`
           : "<strong>จบการแข่งขัน</strong>"
   }</div>
-  ${lobby ? `<div class="bar">ปรับจำนวนผู้เล่น <input id="adjust" type="number" min="${s.teams.length}" max="${s.teams.length * 10}" value="${s.capacity}"><button id="resize">บันทึก</button><small>สูงสุดทีมละ 10 คน • แตะชื่อเพื่อนำออกก่อนเริ่ม</small></div>` : ""}
+  ${lobby ? `<div class="bar">ปรับจำนวนผู้เล่น <input id="adjust" type="number" min="${s.teams.length}" max="${s.teams.length * TEAM_SIZE}" value="${s.capacity}"><button id="resize">บันทึก</button><small>สูงสุดทีมละ ${TEAM_SIZE} คน • แตะชื่อเพื่อนำออกก่อนเริ่ม</small></div>` : ""}
   ${s.phase === "race" && s.mode !== "normal" ? `<div class="bar">สั่งเหตุการณ์ ${["red", "turbo", "gift", "storm", "go"].map((name) => `<button data-event="${name}">${labels[name]}</button>`).join("")}</div>` : ""}
-  ${racing ? '<div class="arena" aria-label="สนามแข่งสด"></div>' : ""}
+  ${racing ? `<div class="raceLegend">${standingsLabel(s)}</div><div class="arena" aria-label="สนามแข่งสด"></div>` : ""}
   <div class="teams" id="grid"></div><div id="history"></div>`;
     $("#closeRoom").onclick = () => confirmAction("ปิดห้องและเก็บผลการแข่งขัน? ผู้เล่นทั้งหมดจะออกจากห้อง", () => command("close"));
     $("#new").onclick = () => {
@@ -393,7 +394,7 @@ function adminView(s) {
     .map(
       (
         t,
-      ) => `<section class="card" style="--team:${colors[t.i]}"><h3>${t.name} · ${t.count}</h3>
+      ) => `<section class="card" style="--team:${colors[t.i]}"><h3>${t.name} · ${t.count}/${TEAM_SIZE}</h3>
  <p>${s.phase === "lobby" ? "" : Math.floor(t.d) + " ม. • "}${t.score} คะแนน</p>
  ${s.players
    .filter((p) => p.team === t.i)
@@ -424,15 +425,18 @@ function adminView(s) {
     )
     .join("");
 }
+function standingsLabel(s) {
+  return s.teams.length > LANES ? `${LANES} ทีมแรก จาก ${s.teams.length} ทีม` : `อันดับสด • ${s.teams.length} ทีม`;
+}
 function lobby(s) {
   main.className = "center";
-  main.innerHTML = `<div class="waiting card"><div class="badge">PPTC • REINDEER RACE</div>
+  main.innerHTML = `<div class="waiting card ${s.teams?.length > LANES ? "bigLobby" : ""}"><div class="badge">PPTC • REINDEER RACE</div>
  ${
    s.phase === "empty"
      ? `<div class="mini running">${deer()}</div><h2>กำลังรอผู้จัดเปิดห้อง</h2>`
      : `<div class="room"><div><img alt="สแกนเพื่อเข้าแข่งขัน" src="/join.svg?room=${s.code}"><h2>สแกนเข้าเกม</h2></div>
  <div><p>รหัสห้อง</p><em>${s.code}</em><h2>${s.count} / ${s.capacity} คน</h2><p>ออนไลน์ ${s.online} คน</p></div></div>
- <div class="slots">${s.teams.map((t) => `<div style="--team:${colors[t.i]}">${t.name} · ${t.count}</div>`).join("")}</div>`
+ <div class="slots">${s.teams.map((t) => `<div style="--team:${colors[t.i]}">${t.name} · ${t.count}/${TEAM_SIZE}</div>`).join("")}</div>`
  }
  ${s.phase === "empty" ? "" : `<p>${modeName(s.mode)} • ${s.mode === "normal" ? "กดต่อเนื่องจนถึงเส้นชัย" : "เขียวให้กด • แดงให้หยุด • ทองได้ระยะทางสองเท่า"}</p>`}</div>`;
 }
@@ -442,7 +446,7 @@ function track(s) {
     main.className = "course";
     main.innerHTML = `<div class="racebar"><div>${icon("flag")} ${courseName(s.round)} · ${s.target} ม.</div><div class="statusLight" id="signal"></div><strong id="timer"></strong></div>
   <div class="arena"></div>
-   <div class="bottom">${modeName(s.mode)} <span id="cue"></span> <strong>${roundLabel(s)}</strong></div>`;
+   <div class="bottom"><div>${modeName(s.mode)} · ${standingsLabel(s)}</div><span id="cue"></span> <strong>${roundLabel(s)}</strong></div>`;
     view = k;
   }
   const sig = phase(s);
@@ -515,7 +519,7 @@ function player(s) {
     main.className = s.phase === "lobby" ? "center" : "center playing";
     main.style.setProperty("--team", colors[t.i]);
     main.innerHTML = s.phase === "lobby"
-      ? `<div class="pad card"><div class="badge">${s.me.name} • TEAM 0${t.i + 1}</div>
+      ? `<div class="pad card"><div class="badge">${s.me.name} • TEAM ${String(t.i + 1).padStart(2,"0")}</div>
         <h2>${t.name}</h2><div class="mini running">${deer(t.i)}</div><h2 id="number"></h2><p>รอผู้จัดเริ่มเกม</p>
         <div class="guide"><strong>${modeName(s.mode)}</strong><br>
         ${s.mode === "normal" ? "กด TAP ต่อเนื่องจนถึงเส้นชัย" : "<b>GO</b> กดปุ่มให้ไว<br><b>STOP</b> หยุดทันที<br><b>×2</b> เร่งความเร็ว"}</div></div>`
@@ -577,7 +581,7 @@ function player(s) {
     $("#percent").textContent = Math.floor(pct) + "%";
     $("#remaining").textContent = left ? "เหลืออีก " + left + " ม." : "ถึงเส้นชัยแล้ว!";
   }
-  $("#position span").textContent = "อันดับ " + (t.rank || "–");
+  $("#position span").textContent = "อันดับ " + (t.rank || "–") + "/" + s.teams.length;
   $("#tap").dataset.light = sig;
   $("#tap").disabled = ["ready", "warn", "paused", "freeze", "done"].includes(
     sig,
@@ -602,7 +606,7 @@ function celebrate() {
   rain.className = "confetti";
   for (let i = 0; i < 72; i++) {
     const item = document.createElement("i");
-    item.style.background = colors[i % 8];
+    item.style.background = colors[i % colors.length];
     item.style.left = ((i * 37) % 99) + "%";
     item.style.setProperty("--delay", (i % 17) * 0.1 + "s");
     rain.append(item);
@@ -620,10 +624,11 @@ function results(s) {
       (t) => t.rank === winner.rank && (!final || t.score === winner.score),
     );
   main.className = "center";
-  main.innerHTML = `<div class="card results"><div class="badge">${icon("trophy")} ${final ? "CHRISTMAS CHAMPIONS" : "ผลการแข่งขัน • รอบ " + s.round}</div>
- <h2>${wins.map((t) => t.name).join(" / ")}</h2>
+  main.innerHTML = `<div class="card results ${teams.length > LANES ? "bigResults" : ""}"><div class="badge">${icon("trophy")} ${final ? "CHRISTMAS CHAMPIONS" : "ผลการแข่งขัน • รอบ " + s.round}</div>
+ <h2>${wins.length > 3 ? `ชนะร่วมกัน ${wins.length} ทีม` : wins.map((t) => t.name).join(" / ")}</h2>
+ <div class="scoreList">
  ${teams.map((t, i) => `<div class="result ${s.me?.team === t.i ? "mine" : ""}" style="--team:${colors[t.i]}"><b>${final ? 1 + teams.filter((x) => x.score > t.score || (x.score === t.score && x.rank < t.rank)).length : t.rank}</b><span>${t.name}</span><small>+${t.earned}</small><strong>${t.score} แต้ม</strong></div>`).join("")}
- <p>${final ? "จบการแข่งขัน • Merry Christmas!" : "คะแนนสะสม • รอผู้จัดเริ่มรอบถัดไป"}</p></div>`;
+ </div><p>${final ? "จบการแข่งขัน • Merry Christmas!" : "คะแนนสะสม • รอผู้จัดเริ่มรอบถัดไป"}</p></div>`;
 }
 function render(s) {
   document.body.dataset.round = s.round ? 1 + (s.round - 1) % 3 : 0;

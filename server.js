@@ -18,6 +18,7 @@ import {
   defaultRounds,
 } from "./race.js";
 import { tap } from "./race.js";
+import { TEAM_SIZE } from "./teams.js";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -106,7 +107,7 @@ app.get("/healthz", (req, res) =>
 app.get(["/", "/admin", "/display", "/play", "/preview"], (req, res) =>
   res.sendFile(root + "index.html"),
 );
-for (const file of ["app.js", "art.js", "style.css", "motion.js", "motion.css", "sound.js", "announcer.wav"])
+for (const file of ["app.js", "art.js", "teams.js", "style.css", "motion.js", "motion.css", "sound.js", "announcer.wav"])
   app.get("/" + file, (req, res) => res.sendFile(root + file));
 app.use(
   "/icons",
@@ -270,9 +271,9 @@ function command(b) {
           game.phase !== "lobby" ||
           !Number.isInteger(b.capacity) ||
           b.capacity < Math.max(game.players.length, game.teams.length) ||
-          b.capacity > Math.min(80, game.teams.length * 10)
+          b.capacity > Math.min(80, game.teams.length * TEAM_SIZE)
         )
-          throw Error("จำนวนต้องไม่น้อยกว่าทีมและคนในห้อง สูงสุดทีมละ 10 คน");
+          throw Error(`จำนวนต้องไม่น้อยกว่าทีมและคนในห้อง สูงสุดทีมละ ${TEAM_SIZE} คน`);
         game.capacity = b.capacity;
         break;
       case "remove": {

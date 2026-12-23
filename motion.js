@@ -1,4 +1,5 @@
 import { deer, colors } from "./art.js";
+import { names, ranks, LANES, TEAM_SIZE } from "./teams.js";
 const repeat = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
 const pine = (x, h) => `<g transform="translate(${x} 74) scale(${h / 50})">
  <path fill="#20557b" d="M0-50L-11-28H-7L-17-14H-12L-22 0H22L12-14H17L7-28H11Z"/>
@@ -49,7 +50,7 @@ const fire = `<svg class="boost" viewBox="0 0 300 90" aria-hidden="true">
   <path fill="#ffcb31" d="M292 20L106 34 164 44 79 50 296 73Z"/>
   <path fill="#fffad0" d="M289 30L161 36 235 42 142 51 292 62Z"/></svg>`;
 function lane(t) {
-  return `<div class="heat" style="--team:${colors[t.i]};--offset:${-t.i * 0.087}s">
+  return `<div class="heat" data-team="${t.i}" style="--team:${colors[t.i]};--offset:${-t.i * 0.087}s">
  <div class="plate"><b class="place"></b><div><strong>${t.name}</strong><span class="effect"></span></div></div>
  <div class="snowRoad">
    <div class="hills"></div><div class="wind"></div><div class="ruler"></div><div class="finishPole"></div>
@@ -85,12 +86,26 @@ export function updateTrack(root, s) {
   if (root.dataset.run !== key) {
     root.dataset.run = key;
     root.style.setProperty("--hills", hills);
-    root.style.setProperty("--rows", teams.length);
+    root.classList.toggle("standings", !s.me);
+    root.style.setProperty("--rows", Math.min(LANES, teams.length));
     root.innerHTML = teams.map(lane).join("");
   }
   root.classList.toggle("stopped", s.phase === "paused");
   for (const [index, t] of teams.entries()) {
     const row = root.children[index];
+    // A team's DOM and SVG remain mounted even when it drops below the cut.
+    // Slot is unique even when multiple teams share a rank.
+    const slot = s.me ? 0 : Math.min(t.slot ?? index, LANES);
+    if (row.slotIndex !== slot) {
+      row.slotIndex = slot;
+      row.style.setProperty("--slot", slot);
+      row.style.zIndex = LANES - slot;
+      row.classList.toggle("offTrack", slot === LANES);
+      if (slot !== 0) row.classList.remove("leader");
+      row.setAttribute("aria-hidden", String(slot === LANES));
+    }
+    if (slot === LANES) continue;
+    if (slot === 0 && !s.me) row.classList.toggle("leader", t.d > 0);
     const iceCount = t.ice || 0,
       allIce = iceCount > 0 && iceCount === t.count;
     const bonus =
@@ -152,6 +167,8 @@ export function updateTrack(root, s) {
 
 // Isolated preview, no connection to a live room or score writes.
 export function preview(main, showPlayer, simple = false, onSound) {
+  if (!showPlayer && new URLSearchParams(location.search).get("teams") === "16")
+    return previewStandings(main, onSound);
   const states = ["go", "red", "turbo", "gift", "bonus", "storm"];
   const s = {
     run: "demo",
@@ -159,7 +176,7 @@ export function preview(main, showPlayer, simple = false, onSound) {
     phase: "race",
     target: 800,
     elapsed: 0,
-    teams: ["Red Rocket", "Blue Blizzard"].map((name, i) => ({
+    teams: names.slice(0, 2).map((name, i) => ({
       name,
       i,
       rank: i + 1,
@@ -182,6 +199,7 @@ export function preview(main, showPlayer, simple = false, onSound) {
  <div class="arena"></div><p>สนามจำลอง • ไม่มีผลต่อคะแนนในห้องจริง</p>
  <button class="soundTour"><i data-i="volume-2"></i> ลองฟังเพลงและเสียงประกาศ</button>
  <div class="demoLinks"><a class="tryStudent" href="/preview?player=1&amp;mode=normal">ลองโหมดปกติ →</a>
+ <a class="tryStudent" href="/preview?teams=16">ดูการแซง 16 ทีม →</a>
  <a class="tryStudent" href="/preview?player=1">ลองโหมดสมจริง →</a></div></section>`;
   }
   let mode = "go",
@@ -240,7 +258,7 @@ export function preview(main, showPlayer, simple = false, onSound) {
     } else if (!showPlayer && s.teams.some((t) => t.d >= s.target)) {
       s.teams.forEach((t) => (t.d = 170 - 75 * t.i));
     }
-    s.teams.forEach((t) => (t.rank = t.d >= s.teams[1 - t.i].d ? 1 : 2));
+    ranks(s.teams);
     if (showPlayer) {
       showPlayer(s);
     } else updateTrack(main.querySelector(".arena"), s);
@@ -252,4 +270,45 @@ export function preview(main, showPlayer, simple = false, onSound) {
     s.me.taps++;
     t.d += mode === "turbo" ? 10 : mode === "storm" ? 2.5 : 5;
   };
+}
+
+// A self-contained exhibition with a rotating lead and challengers crossing
+// the eighth-place cut. It never connects to the live room.
+function previewStandings(main, onSound) {
+  main.className = "course exhibition";
+  main.innerHTML = `<div class="racebar"><div><i data-i="flag"></i> สนามจำลอง · 800 ม.</div>
+    <div class="topLabel">${LANES} ทีมแรก จาก ${names.length} ทีม</div>
+    <a href="/preview">กลับหน้าตัวอย่าง</a></div>
+    <div class="arena" aria-label="อันดับสด"></div>
+    <div class="bottom"><div>80 คน · ทีมละ ${TEAM_SIZE} คน</div><span>จัดอันดับตามระยะทาง</span><strong>ตัวอย่าง</strong></div>`;
+  const root = main.querySelector(".arena");
+  const s = {
+    run: "showcase",
+    phase: "race",
+    target: 800,
+    elapsed: 0,
+    signal: "go",
+    teams: names.map((name, i) => ({ i, name, count: TEAM_SIZE, d: 0 })),
+  };
+  let last = performance.now();
+  function draw() {
+    const now = performance.now();
+    s.elapsed += Math.min(250, now - last);
+    last = now;
+    const time = s.elapsed / 1000;
+    for (const t of s.teams) {
+      const angle = (t.i * 7 * Math.PI) / 8;
+      t.d =
+        150 +
+        18 * time +
+        52 * Math.cos(time * 0.27 + angle) +
+        11 * Math.sin(0.31 * time + t.i * 1.1);
+    }
+    ranks(s.teams);
+    updateTrack(root, s);
+    onSound?.(s);
+    if (s.teams.some((t) => t.d >= 799)) s.elapsed = 0;
+  }
+  draw();
+  setInterval(draw, 100);
 }

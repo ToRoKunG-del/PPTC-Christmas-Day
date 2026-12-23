@@ -1,15 +1,6 @@
 import { randomUUID, randomInt } from "node:crypto";
-export const names = [
-  "Red Rocket",
-  "Blue Blizzard",
-  "Green Elf",
-  "Golden Star",
-  "Purple Magic",
-  "Orange Flame",
-  "Pink Candy",
-  "Snow Knight",
-];
-export const points = [100, 80, 60, 50, 40, 30, 20, 10];
+import { names, points, TEAM_SIZE, MAX_TEAMS, ranks } from "./teams.js";
+export { names, points, order, ranks } from "./teams.js";
 function ensure(ok, msg) {
   if (!ok) throw Error(msg);
 }
@@ -75,9 +66,9 @@ export function create(
   ensure(
     Number.isInteger(teamCount) &&
       teamCount >= Math.min(capacity, 2) &&
-      teamCount <= Math.min(capacity, 8) &&
-      teamCount * 10 >= capacity,
-    "เลือกจำนวนทีมให้พอดี สูงสุด 10 คนต่อทีม",
+      teamCount <= Math.min(capacity, MAX_TEAMS) &&
+      teamCount * TEAM_SIZE >= capacity,
+    `เลือกได้สูงสุด ${MAX_TEAMS} ทีม ทีมละไม่เกิน ${TEAM_SIZE} คน`,
   );
   return {
     id: randomUUID(),
@@ -100,6 +91,7 @@ export function join(g, key, name) {
   ensure(g.phase === "lobby", "ห้องนี้เริ่มแข่งขันแล้ว");
   ensure(g.players.length < g.capacity, "ห้องเต็มแล้ว");
   const min = Math.min(...g.teams.map((t) => t.count));
+  ensure(min < TEAM_SIZE, "ทุกทีมเต็มแล้ว");
   const options = g.teams.filter((t) => t.count === min);
   const t = options[randomInt(options.length)];
   const label = String(name || "")
@@ -159,6 +151,7 @@ export function start(g, practice = false) {
       won: false,
       bonusAt: null,
       rank: 0,
+      slot: t.i,
       earned: 0,
     });
   for (const p of g.players)
@@ -172,6 +165,8 @@ export function start(g, practice = false) {
 }
 export function pause(g) {
   ensure(["race", "paused"].includes(g.phase), "ยังไม่มีการแข่งขัน");
+  // Include taps accepted since the last simulation tick in the frozen order.
+  if (g.phase === "race") ranks(g.teams);
   g.phase = g.phase === "race" ? "paused" : "race";
 }
 function schedule(g) {
@@ -282,7 +277,7 @@ export function tap(g, p, b, clock = g.elapsed) {
   if (n <= 0) return 0;
   p.taps += n;
   if (g.round) p.total += n;
-  // Normalize to ten active seats so even small groups race the same course.
+  // Normalize by team size so smaller teams can compete fairly.
   t.d +=
     ((n * 5) / t.count) *
     (g.signal === "turbo" ? 2 : g.signal === "storm" ? 0.5 : 1);
@@ -309,16 +304,6 @@ export function raceTeams(g) {
       teams[p.team].ice++;
   }
   return teams;
-}
-export const order = (a, b) =>
-  b.d - a.d || (a.finish ?? Infinity) - (b.finish ?? Infinity) || 0;
-export function ranks(teams) {
-  const sorted = teams.slice().sort(order);
-  sorted.forEach(
-    (t, i) =>
-      (t.rank =
-        i && order(t, sorted[i - 1]) === 0 ? sorted[i - 1].rank : i + 1),
-  );
 }
 export function end(g) {
   ensure(["race", "paused"].includes(g.phase), "ไม่มีรอบที่กำลังแข่ง");
