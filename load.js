@@ -76,7 +76,7 @@ try {
     await players[0].emitWithAck("command", { action: "mode", mode: "normal" }),
   );
   const rounds = [
-    { meters: 450, seconds: 31 },
+    { meters: 650, seconds: 31 },
     { meters: 750, seconds: 65 },
   ];
   assert.ok(
@@ -95,34 +95,37 @@ try {
   assert.equal(await cmd("start"), null);
   await check(() => players.every((s) => s.state?.signal === "go"));
   assert.ok(
-    players.every((s) => s.state.target === 450 && s.state.limit === 31000),
+    players.every((s) => s.state.target === 650 && s.state.limit === 31000),
   );
   assert.ok(await cmd("rounds", { rounds }));
   assert.ok(await cmd("effect", { name: "red" }));
   assert.ok(await cmd("mode", { mode: "realistic" }));
   const samples = [];
-  for (let seq = 1; seq <= 16; seq++) {
+  const startTime = performance.now();
+  for (let seq = 1; seq <= 40; seq++) {
+    await delay(Math.max(0, startTime + (seq - 1) * 250 - performance.now()));
     const begin = performance.now();
+    const n = seq % 2 ? 3 : 2;
     await Promise.all(
       players.map(async (s) => {
         const accepted = await s.emitWithAck("tap", {
           seq,
-          n: 1,
+          n,
           segment: s.state.sequence,
           run: s.state.run,
         });
-        assert.equal(accepted, 1, "batch " + seq);
+        assert.equal(accepted, n, "batch " + seq);
         samples.push(performance.now() - begin);
       }),
     );
-    await delay(Math.max(0, 265 + begin - performance.now()));
   }
-  await check(() => screen.state.teams.every((t) => t.d === 80));
+  await check(() => screen.state.teams.every((t) => t.d === 500));
+  await delay(350);
   const challenger = screen.state.teams.find((t) => t.slot === 8);
   const seat = players.slice(1).find((p) => p.state.me.team === challenger.i);
   assert.equal(
     await seat.emitWithAck("tap", {
-      seq: 17,
+      seq: 41,
       n: 1,
       segment: seat.state.sequence,
       run: seat.state.run,
@@ -136,7 +139,7 @@ try {
   players[0].disconnect();
   const replacement = socket();
   assert.equal(await replacement.emitWithAck("enter", details[0]), null);
-  await check(() => replacement.state?.me?.taps === 16);
+  await check(() => replacement.state?.me?.taps === 100);
   await cmd("end");
   await check(() => screen.state?.phase === "results");
   assert.equal(await cmd("mode", { mode: "realistic" }), null);
@@ -160,8 +163,10 @@ try {
   await check(() => screen.state?.phase === "results");
   assert.ok(await cmd("start"));
   console.log(
-    "16 teams of 5 + admin + display. Rejected #81. Verified 1,280 taps, 80m per team, a move from slot 9 to 1, reconnect and results. Local batch p95:",
-    Math.ceil(samples.sort((a, b) => a - b)[1215]),
+    "16 teams of 5 + admin + display. Rejected #81. Verified 8,000 taps at 800/s, 500m per team, a move from slot 9 to 1, reconnect and results. Local batch p95:",
+    Math.ceil(
+      samples.sort((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1],
+    ),
     "ms",
   );
 } finally {

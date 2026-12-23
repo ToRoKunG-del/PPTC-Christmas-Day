@@ -1,3 +1,4 @@
+import { TAP_LIMIT, MAX_BATCH, BATCH_MS, batchWait, credit } from "./taps.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { colors, names, ranks, points } from "./teams.js";
@@ -243,9 +244,9 @@ test("tap limits, red, grace, freeze, turbo, pause and restore", () => {
   assert.equal(send(), 2);
   i--;
   assert.equal(send(), 0);
-  assert.equal(send(), 2);
+  for (let j = 0; j < 4; j++) assert.equal(send(), 2);
   assert.equal(send(), 0);
-  assert.equal(g.teams[0].d, 20);
+  assert.equal(g.teams[0].d, 50);
   effect(g, "red");
   advance(g, 1100);
   send();
@@ -258,7 +259,7 @@ test("tap limits, red, grace, freeze, turbo, pause and restore", () => {
   advance(g, 2100);
   effect(g, "turbo");
   send();
-  assert.equal(g.teams[0].d, 40);
+  assert.equal(g.teams[0].d, 70);
   pause(g);
   assert.equal(send(), 0);
   pause(g);
@@ -318,27 +319,58 @@ test("gift only once per segment, reject stale batches and stop after finish", (
   assert.equal(raceTeams(g)[0].bonusAt, null);
 });
 
-test("allow packet jitter but do not compound early-arrival credit", () => {
-  const g = create(1, 1),
-    p = join(g, "tester", "PPTC");
+test("10 per rolling second, including partial batches, retries and independent seats", () => {
+  assert.deepEqual([TAP_LIMIT, MAX_BATCH, BATCH_MS], [10, 3, 250]);
+  const g = create(2, 2, "normal");
+  const a = join(g, "a", "A"),
+    b = join(g, "b", "B");
   start(g);
-  advance(g, 3100);
-  let seq = 0;
-  const send = (time, n = 1) =>
-    tap(g, p, { run: g.run, seq: ++seq, segment: g.sequence, n }, time);
-  for (let i = 0; i < 24; i++) {
-    assert.equal(send(i * 250 + (i % 5 === 0 ? 120 : 0)), 1);
+  advance(g, 3000);
+  const send = (p, seq, n, ms) =>
+    tap(g, p, { run: g.run, segment: g.sequence, seq, n }, ms);
+  assert.equal(send(a, 1, 4, 0), 0);
+  assert.equal(send(a, 1, 3, 0), 3);
+  assert.equal(send(a, 1, 3, 0), 0);
+  assert.equal(send(a, 2, 3, 0), 3);
+  assert.equal(send(a, 3, 3, 0), 3);
+  assert.equal(send(a, 4, 3, 0), 1);
+  assert.equal(send(a, 5, 1, 999), 0);
+  assert.equal(send(b, 1, 3, 999), 3);
+  assert.equal(send(a, 6, 3, 1000), 3);
+  assert.equal(a.taps, 13);
+  end(g);
+  start(g);
+  advance(g, 3000);
+  assert.equal(send(a, 1, 3, 0), 3);
+  assert.equal(a.taps, 3);
+});
+
+test("alternating batches sustain 10 per second with jitter and no early scores", () => {
+  const recent = [];
+  let accepted = 0;
+  for (let i = 0; i < 120; i++) {
+    const n = i % 2 ? 2 : 3;
+    const time = i * 250 + (i % 5 === 0 ? 120 : 0);
+    const wait = batchWait(recent, n, time);
+    if (wait) assert.equal(credit([...recent], n, time), 0);
+    accepted += credit(recent, n, time + wait);
+    assert.ok(recent.length <= 10);
   }
-  assert.equal(send(5800), 0);
-  startNewRace();
-  function startNewRace() {
-    end(g);
-    start(g);
-    advance(g, 3100);
+  assert.equal(accepted, 300);
+});
+
+test("overload never exceeds ten in a rolling second", () => {
+  const recent = [],
+    times = [];
+  for (let ms = 0; ms < 10000; ms += 10) {
+    const n = credit(recent, 3, ms);
+    for (let i = 0; i < n; i++) times.push(ms);
   }
-  for (let ms = 0; ms < 10000; ms += 10) send(ms, 2);
-  assert.ok(p.taps <= 44);
-  assert.equal(send(9999), 0);
+  assert.equal(times.length, 100);
+  for (let i = 10; i < times.length; i++)
+    assert.ok(times[i] - times[i - 10] >= 1000);
+  for (const n of [0, -1, 4, 1.5, "2", Infinity])
+    assert.equal(credit([], n, 0), 0);
 });
 
 import { changes, soundFrame } from "./sound.js";

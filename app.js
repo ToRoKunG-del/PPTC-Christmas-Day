@@ -1,3 +1,4 @@
+import { TAP_LIMIT, BATCH_MS, MAX_BATCH, credit } from "./taps.js";
 import { updateTrack, preview, preloadField } from "./motion.js";
 import { TEAM_SIZE, MAX_TEAMS, LANES } from "./teams.js";
 import { createSound } from "./sound.js";
@@ -516,14 +517,17 @@ function flush() {
       socket.volatile.emit("tap", b);
   });
 }
-setInterval(flush, 250);
+setInterval(flush, BATCH_MS);
+const demoRecent = [];
 function push() {
   const btn = $("#tap");
   if (!btn || btn.disabled) return;
-  if (studentDemo) demoTap();
-  else {
+  if (studentDemo) {
+    if (!credit(demoRecent, 1, performance.now())) return;
+    demoTap();
+  } else {
     if (!socket.connected || state?.phase !== "race") return;
-    buf = Math.min(buf + 1, 2);
+    buf = Math.min(buf + 1, MAX_BATCH);
   }
   sound.tap();
   if (!document.body.classList.contains("staticRace") && btn.dataset.light !== "red") {
@@ -623,9 +627,10 @@ function player(s) {
       : s.me.penalty
         ? "กดตอนแดง ติดน้ำแข็งรอบถัดไป 2 วิ"
         : cue(s, sig);
+  const limitLabel = " • สูงสุด " + TAP_LIMIT + " ครั้ง/วินาที";
   $("#personal").textContent = studentDemo
-    ? "ลองกด " + s.me.taps + " ครั้ง • ไม่บันทึกคะแนน"
-    : "นับแล้ว " + s.me.taps + " ครั้ง • สูงสุด 4 ครั้ง/วินาที";
+    ? "ลองกด " + s.me.taps + " ครั้ง • ไม่บันทึกคะแนน" + limitLabel
+    : "นับแล้ว " + s.me.taps + " ครั้ง" + limitLabel;
 }
 function celebrate() {
   const rain = document.createElement("div");

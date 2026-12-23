@@ -1,3 +1,4 @@
+import { batchWait } from "./taps.js";
 import express from "express";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
@@ -107,7 +108,7 @@ app.get("/healthz", (req, res) =>
 app.get(["/", "/admin", "/display", "/play", "/preview"], (req, res) =>
   res.sendFile(root + "index.html"),
 );
-for (const file of ["field.js", "racers.webp", "app.js", "art.js", "teams.js", "style.css", "motion.js", "motion.css", "sound.js", "announcer.wav"])
+for (const file of ["taps.js", "field.js", "racers.webp", "app.js", "art.js", "teams.js", "style.css", "motion.js", "motion.css", "sound.js", "announcer.wav"])
   app.get("/" + file, (req, res) => res.sendFile(root + file));
 app.use(
   "/icons",
@@ -369,13 +370,26 @@ io.on("connection", (s) => {
   });
   s.on("tap", (b, cb) => {
     if (!game || !s.data.key || !b) return;
-    const accepted = tap(
-      game,
-      user(s),
-      b,
-      game.elapsed + performance.now() - last,
-    );
-    if (typeof cb === "function") cb(accepted);
+    const room = game;
+    const player = user(s);
+    const time = () => room.elapsed + performance.now() - last;
+    const apply = () => {
+      // A reconnect, pause, signal change or new round can invalidate a batch.
+      const count =
+        game === room && s.connected && user(s) === player
+          ? tap(room, player, b, time())
+          : 0;
+      if (typeof cb === "function") cb(count);
+    };
+    const wait =
+      player && room.phase === "race" && room.elapsed >= 0 &&
+      b.run === room.run && b.segment === room.sequence &&
+      Number.isSafeInteger(b.seq) && b.seq > player.seq &&
+      player.frozen <= room.elapsed && !["warn", "red"].includes(room.signal)
+        ? batchWait(player.recent, b.n, time())
+        : 0;
+    if (wait) setTimeout(apply, wait);
+    else apply();
   });
   s.on("disconnect", () => {
     if (s.data.key && online.get(s.data.key) === s) {

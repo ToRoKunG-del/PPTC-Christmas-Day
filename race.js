@@ -1,3 +1,4 @@
+import { credit, validCount } from "./taps.js";
 import { randomUUID, randomInt } from "node:crypto";
 import { names, points, TEAM_SIZE, MAX_TEAMS, ranks } from "./teams.js";
 export { names, points, order, ranks } from "./teams.js";
@@ -246,9 +247,7 @@ export function tap(g, p, b, clock = g.elapsed) {
     g.run !== b.run ||
     !Number.isSafeInteger(b.seq) ||
     b.seq <= p.seq ||
-    !Number.isInteger(b.n) ||
-    b.n < 1 ||
-    b.n > 2
+    !validCount(b.n)
   )
     return 0;
   p.seq = b.seq;
@@ -264,16 +263,7 @@ export function tap(g, p, b, clock = g.elapsed) {
     return 0;
   }
   if (g.signal === "warn") return 0;
-  // Four slots per second. A batch arriving slightly early can borrow up to
-  // 150ms, but each slot retains its scheduled time so the grace cannot stack.
-  let n = 0;
-  while (n < b.n) {
-    const due = p.recent.length < 4 ? clock : p.recent[0] + 1000;
-    if (due > clock + 150) break;
-    if (p.recent.length === 4) p.recent.shift();
-    p.recent.push(Math.max(clock, due));
-    n++;
-  }
+  const n = credit(p.recent, b.n, clock);
   if (n <= 0) return 0;
   p.taps += n;
   if (g.round) p.total += n;
