@@ -1,6 +1,8 @@
 import { updateTrack, preview } from "./motion.js";
-const demo = location.pathname === "/preview";
 import { deer, landscape, colors } from "./art.js";
+const demo = location.pathname === "/preview";
+const studentDemo = demo && new URLSearchParams(location.search).get("player") === "1";
+let demoTap;
 const $ = (s) => document.querySelector(s),
   main = $("#main"),
   socket = io({ autoConnect: !demo, transports: ["websocket", "polling"], tryAllTransports: true });
@@ -9,13 +11,14 @@ const admin = location.pathname === "/admin",
 const code =
   new URLSearchParams(location.search).get("room")?.match(/^\d{6}$/)?.[0] || "";
 const icon = (name) => `<i data-i="${name}"></i>`;
-if (admin || display || demo) {
+function setupMotionControl() {
   const motion = document.createElement("button");
   motion.id = "animationMode";
   const setMotion = enabled => {
     document.body.classList.toggle("staticRace", !enabled);
     motion.setAttribute("aria-pressed", String(enabled));
     motion.title = enabled ? "ปิดภาพเคลื่อนไหว" : "เปิดภาพเคลื่อนไหว";
+    motion.setAttribute("aria-label", "ภาพเคลื่อนไหว");
     motion.innerHTML = icon(enabled ? "clapperboard" : "image") + "<span>ภาพเคลื่อนไหว</span>";
   };
   setMotion(localStorage.raceMotion !== "off");
@@ -26,6 +29,7 @@ if (admin || display || demo) {
   };
   $("#sound").before(motion);
 }
+setupMotionControl();
 $("#world").innerHTML = landscape();
 let state,
   view = "",
@@ -401,11 +405,21 @@ function flush() {
 }
 setInterval(flush, 250);
 function push() {
-  if (!socket.connected || state?.phase !== "race" || $("#tap")?.disabled)
-    return;
-  buf = Math.min(buf + 1, 2);
-  play(430 + buf * 70, 0.065);
   const btn = $("#tap");
+  if (!btn || btn.disabled) return;
+  if (studentDemo) demoTap();
+  else {
+    if (!socket.connected || state?.phase !== "race") return;
+    buf = Math.min(buf + 1, 2);
+  }
+  play(430 + buf * 70, 0.065);
+  if (!document.body.classList.contains("staticRace") && btn.dataset.light !== "red") {
+    // React immediately while the distance still comes from the server.
+    $(".sleigh")?.animate(
+      [{ translate: "0 0" }, { translate: "0 -3px" }, { translate: "0 0" }],
+      { duration: 170, easing: "ease-out" },
+    );
+  }
   btn.animate([{ transform: "scale(.92)" }, { transform: "scale(1)" }], {
     duration: 110,
   });
@@ -415,19 +429,30 @@ function player(s) {
     k = s.phase + s.run + s.id;
   if (view !== k) {
     view = k;
-    main.className = "center";
+    main.className = s.phase === "lobby" ? "center" : "center playing";
     main.style.setProperty("--team", colors[t.i]);
-    main.innerHTML = `<div class="pad card"><div class="badge">${s.me.name} • TEAM 0${t.i + 1}</div>
-  <h2>${t.name}</h2>
-  ${
-    s.phase === "lobby"
-      ? `<div class="mini running">${deer(t.i)}</div><h2 id="number"></h2><p>รอผู้จัดเริ่มเกม</p>
-  <div class="guide"><b>GO</b> กดปุ่มให้ไว<br><b>STOP</b> หยุดทันที<br><b>×2</b> เร่งความเร็ว</div>`
-      : `<div class="row"><span>${courses[s.round]}</span><strong id="timer"></strong></div>
-  <progress id="meter" max="${s.target}"></progress>
-  <div class="row"><span id="position"></span><span id="dist"></span></div>
-  <button id="tap"></button><h3 id="guide"></h3><p id="personal"></p>`
-  }</div>`;
+    main.innerHTML = s.phase === "lobby"
+      ? `<div class="pad card"><div class="badge">${s.me.name} • TEAM 0${t.i + 1}</div>
+        <h2>${t.name}</h2><div class="mini running">${deer(t.i)}</div><h2 id="number"></h2><p>รอผู้จัดเริ่มเกม</p>
+        <div class="guide"><b>GO</b> กดปุ่มให้ไว<br><b>STOP</b> หยุดทันที<br><b>×2</b> เร่งความเร็ว</div></div>`
+      : `<section class="pad card cockpit">
+        <div class="teamView">
+          <div class="row identity"><span>${s.me.name} · ทีม ${t.i + 1}</span><span>${courses[s.round]}</span></div>
+          <div class="row teamLine"><h2>${t.name}</h2>
+            <div id="position">${icon("trophy")}<span></span></div><strong id="timer"></strong>
+          </div>
+          <div class="arena" aria-label="สนามแข่งทีม ${t.name}"></div>
+          <div class="row readout"><div><strong id="dist"></strong> / ${s.target} ม.</div>
+            <strong id="percent"></strong></div>
+          <div id="meter" role="progressbar" aria-label="ระยะทางของทีม" aria-valuemin="0" aria-valuemax="${s.target}">
+            <div class="fill"></div><div class="splits"></div><div class="pointer"></div>
+          </div>
+          <div class="row milestones"><span>เริ่ม</span><span id="remaining"></span><span>${icon("flag")} เส้นชัย</span></div>
+        </div>
+        <div class="actionZone">
+          <button id="tap"></button><h3 id="guide"></h3><p id="personal"></p>
+          ${studentDemo ? '<a class="tryStudent" href="/preview">← กลับสนามตัวอย่าง</a>' : ""}
+        </div></section>`;
     if ($("#tap")) {
       $("#tap").onpointerdown = (e) => {
         if (e.button === 0) {
@@ -454,15 +479,28 @@ function player(s) {
           ? "freeze"
           : s.signal;
   $("#timer").textContent = clock(s.limit - Math.max(0, s.elapsed));
-  $("#meter").value = t.d;
-  $("#position").textContent = "อันดับ " + (t.rank || "–");
-  $("#dist").textContent = Math.floor(t.d) + " / " + s.target + " ม.";
+  updateTrack($(".arena"), s);
+  const meter = $("#meter");
+  if (meter.dataset.distance !== String(t.d)) {
+    const distance = Math.min(t.d, s.target);
+    const pct = distance * 100 / s.target;
+    const left = Math.ceil(s.target - distance);
+    meter.dataset.distance = t.d;
+    meter.style.setProperty("--progress", pct + "%");
+    meter.setAttribute("aria-valuenow", distance);
+    meter.setAttribute("aria-valuetext", Math.floor(distance) + " จาก " + s.target + " เมตร");
+    $("#dist").textContent = Math.floor(distance);
+    $("#percent").textContent = Math.floor(pct) + "%";
+    $("#remaining").textContent = left ? "เหลืออีก " + left + " ม." : "ถึงเส้นชัยแล้ว!";
+  }
+  $("#position span").textContent = "อันดับ " + (t.rank || "–");
   $("#tap").dataset.light = sig;
   $("#tap").disabled = ["ready", "warn", "paused", "freeze", "done"].includes(
     sig,
   );
-  $("#tap").innerHTML =
-    `<span>${sig === "ready" ? seconds(-s.elapsed) : { go: "TAP!", red: "STOP", turbo: "×2", gift: "TAP!", storm: "TAP!", freeze: seconds(s.me.frozen - s.elapsed), paused: "II", warn: "!", done: "✓" }[sig]}</span>${labels[sig]}`;
+  const symbol = sig === "ready" ? seconds(-s.elapsed) : { go: "TAP!", red: "STOP", turbo: "×2", gift: "TAP!", storm: "TAP!", freeze: seconds(s.me.frozen - s.elapsed), paused: "II", warn: "!", done: "✓" }[sig];
+  const caption = `<span>${symbol}</span>${labels[sig]}`;
+  if ($("#tap").innerHTML !== caption) $("#tap").innerHTML = caption;
   $("#guide").textContent =
     sig === "gift"
       ? t.won
@@ -471,7 +509,9 @@ function player(s) {
       : s.me.penalty
         ? "กดตอนแดง ติดน้ำแข็งรอบถัดไป 2 วิ"
         : cue(s, sig);
-  $("#personal").textContent = "นับแล้ว " + s.me.taps + " ครั้ง • สูงสุด 4 ครั้ง/วินาที";
+  $("#personal").textContent = studentDemo
+    ? "ลองกด " + s.me.taps + " ครั้ง • ไม่บันทึกคะแนน"
+    : "นับแล้ว " + s.me.taps + " ครั้ง • สูงสุด 4 ครั้ง/วินาที";
 }
 function celebrate() {
   const rain = document.createElement("div");
@@ -581,7 +621,7 @@ socket.on("released", () => {
   home();
   toast("ที่นั่งถูกย้ายหรือผู้จัดเปิดห้องใหม่แล้ว");
 });
-if(demo){$("#status").textContent="ตัวอย่าง";preview(main)}
+if(demo){$("#status").textContent="ตัวอย่าง";demoTap=preview(main,studentDemo ? player : null)}
 else if (!display) home();
 else {
   main.className = "center";

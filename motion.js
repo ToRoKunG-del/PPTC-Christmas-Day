@@ -79,15 +79,18 @@ const labels = {
 
 export function updateTrack(root, s) {
   if (!root || !s.target) return;
-  if (root.dataset.run !== s.run) {
-    root.dataset.run = s.run;
+  // Students receive the same snapshot as the projector, with their own seat.
+  const teams = s.me ? [s.teams[s.me.team]] : s.teams;
+  const key = s.run + ":" + (s.me?.team ?? "all");
+  if (root.dataset.run !== key) {
+    root.dataset.run = key;
     root.style.setProperty("--hills", hills);
-    root.style.setProperty("--rows", s.teams.length);
-    root.innerHTML = s.teams.map(lane).join("");
+    root.style.setProperty("--rows", teams.length);
+    root.innerHTML = teams.map(lane).join("");
   }
   root.classList.toggle("stopped", s.phase === "paused");
-  for (const t of s.teams) {
-    const row = root.children[t.i];
+  for (const [index, t] of teams.entries()) {
+    const row = root.children[index];
     const iceCount = t.ice || 0,
       allIce = iceCount > 0 && iceCount === t.count;
     const bonus =
@@ -148,7 +151,7 @@ export function updateTrack(root, s) {
 }
 
 // Isolated preview, no connection to a live room or score writes.
-export function preview(main) {
+export function preview(main, showPlayer) {
   const states = ["go", "red", "turbo", "gift", "bonus", "storm"];
   const s = {
     run: "demo",
@@ -164,10 +167,20 @@ export function preview(main) {
       gift: 0,
     })),
   };
-  main.className = "demo";
-  main.innerHTML = `<section class="card"><div class="badge">REINDEER RACE</div><h2>ตัวอย่างสนามแข่ง</h2>
+  if (showPlayer) {
+    Object.assign(s, {
+      id: "sample",
+      round: 1,
+      limit: 120000,
+      me: { team: 0, name: "นักแข่งตัวอย่าง", taps: 0, frozen: 0 },
+    });
+  } else {
+    main.className = "demo";
+    main.innerHTML = `<section class="card"><div class="badge">REINDEER RACE</div><h2>ตัวอย่างสนามแข่ง</h2>
  <div class="controls">${states.map((a) => `<button data-demo="${a}">${a === "red" ? "ติดน้ำแข็ง" : labels[a]}</button>`).join("")}</div>
- <div class="arena"></div><p>สนามจำลอง • ไม่มีผลต่อคะแนนในห้องจริง</p></section>`;
+ <div class="arena"></div><p>สนามจำลอง • ไม่มีผลต่อคะแนนในห้องจริง</p>
+ <a class="tryStudent" href="/preview?player=1">ลองกดแข่งแบบนักเรียน →</a></section>`;
+  }
   let mode = "go",
     start = performance.now(),
     last = start;
@@ -175,6 +188,7 @@ export function preview(main) {
   function show(next) {
     mode = next;
     start = performance.now();
+    if (s.me) s.me.frozen = next === "red" ? s.elapsed + 3200 : 0;
     buttons.forEach((b) =>
       b.setAttribute("aria-pressed", String(b.dataset.demo === next)),
     );
@@ -191,6 +205,15 @@ export function preview(main) {
       dt = Math.min(250, now - last);
     last = now;
     s.elapsed += dt;
+    const lead = s.teams[0];
+    if (showPlayer && lead.finish != null) {
+      if (s.elapsed - lead.finish < 2300) return;
+      lead.finish = null;
+      s.me.taps = 0;
+      s.teams.forEach((t) => (t.d = 0));
+      s.limit = s.elapsed + 120000;
+      show("go");
+    }
     if (now - start > (mode === "bonus" ? 2050 : mode === "red" ? 3200 : 4500))
       show(states[(states.indexOf(mode) + 1) % states.length]);
     s.signal = mode === "red" || mode === "bonus" ? "go" : mode;
@@ -203,9 +226,21 @@ export function preview(main) {
           (t.i ? 0.014 : 0.018) *
           (mode === "turbo" ? 2 : mode === "storm" ? 0.5 : 1);
     }
-    if (s.teams.some((t) => t.d >= 800))
+    if (showPlayer && lead.d >= s.target) {
+      lead.d = s.target;
+      lead.finish = s.elapsed;
+    } else if (!showPlayer && s.teams.some((t) => t.d >= s.target)) {
       s.teams.forEach((t) => (t.d = 170 - 75 * t.i));
+    }
     s.teams.forEach((t) => (t.rank = t.d >= s.teams[1 - t.i].d ? 1 : 2));
-    updateTrack(main.querySelector(".arena"), s);
+    if (showPlayer) {
+      showPlayer(s);
+    } else updateTrack(main.querySelector(".arena"), s);
   }, 100);
+  return () => {
+    const t = s.teams[0];
+    if (!s.me || t.ice) return;
+    s.me.taps++;
+    t.d += mode === "turbo" ? 10 : mode === "storm" ? 2.5 : 5;
+  };
 }
