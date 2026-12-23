@@ -11,7 +11,63 @@ import {
   pause,
   remove,
   raceTeams,
+  setMode,
 } from "./race.js";
+test("normal mode has uninterrupted, unmodified taps in practice and all three rounds", () => {
+  const g = create(1, 1, "normal");
+  const p = join(g, "solo", "Solo");
+  for (let round = 0; round <= 3; round++) {
+    start(g, round === 0);
+    assert.equal(g.signal, "ready");
+    advance(g, 3000);
+    const sequence = g.sequence;
+    assert.throws(() => setMode(g, "realistic"));
+    for (const name of ["red", "go", "storm", "gift", "turbo"])
+      assert.throws(() => effect(g, name));
+    pause(g);
+    assert.throws(() => setMode(g, "realistic"));
+    pause(g);
+    let n = 0;
+    for (let ms = 0; ms < g.limit; ms += 100) {
+      assert.equal(g.signal, "go");
+      assert.equal(g.sequence, sequence);
+      if (ms % 1000 === 0) {
+        assert.equal(tap(g, p, { run: g.run, segment: sequence, seq: ++n, n: 1 }), 1);
+        assert.equal(g.teams[0].d, n * 5);
+      }
+      advance(g, 100);
+    }
+    assert.equal(g.phase, round ? "results" : "lobby");
+    assert.equal(p.penalties, 0);
+    assert.equal(g.teams[0].bonusAt, null);
+  }
+  assert.throws(() => setMode(g, "realistic"));
+});
+
+test("change modes between rounds without replacing players or overwriting history", () => {
+  assert.throws(() => create(1, 1, "other"));
+  const g = create(1, 1);
+  assert.equal(g.mode, "realistic");
+  assert.throws(() => setMode(g, "other"));
+  const p = join(g, "one", "One");
+  setMode(g, "normal");
+  start(g);
+  advance(g, 12200);
+  assert.equal(g.signal, "go");
+  end(g);
+  setMode(g, "realistic");
+  start(g);
+  advance(g, 11200);
+  assert.equal(g.signal, "warn");
+  advance(g, 900);
+  assert.equal(g.signal, "red");
+  effect(g, "turbo");
+  assert.equal(g.signal, "turbo");
+  end(g);
+  assert.deepEqual(g.results.map(r => r.mode), ["normal", "realistic"]);
+  assert.equal(g.players[0], p);
+  assert.equal(g.teams[0].score, 200);
+});
 test("show partial and full ice only on the affected team until thaw", () => {
   const g = create(4, 2);
   for (let i = 0; i < 4; i++) join(g, i, "racer" + i);

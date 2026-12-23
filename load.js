@@ -45,7 +45,7 @@ try {
   assert.equal(await a.emitWithAck("admin", pin), null);
   const cmd = (action, extra = {}) =>
     a.emitWithAck("command", { action, id: a.state?.id, ...extra });
-  assert.equal(await cmd("create", { capacity: 80, teams: 8 }), null);
+  assert.equal(await cmd("create", { capacity: 80, teams: 8, mode: "realistic" }), null);
   await check(() => a.state?.code);
   const players = Array.from({ length: 80 }, socket);
   const details = players.map((s, i) => ({
@@ -66,8 +66,13 @@ try {
     }),
   );
   assert.ok(await players[0].emitWithAck("command", { action: "start" }));
+  assert.ok(await players[0].emitWithAck("command", { action: "mode", mode: "normal" }));
+  assert.equal(await cmd("mode", { mode: "normal" }), null);
+  await check(() => screen.state.mode === "normal" && players.every(s => s.state?.mode === "normal"));
   assert.equal(await cmd("start"), null);
   await check(() => players.every((s) => s.state?.signal === "go"));
+  assert.ok(await cmd("effect", { name: "red" }));
+  assert.ok(await cmd("mode", { mode: "realistic" }));
   const samples = [];
   for (let seq = 1; seq <= 16; seq++) {
     const begin = performance.now();
@@ -93,6 +98,9 @@ try {
   await check(() => replacement.state?.me?.taps === 16);
   await cmd("end");
   await check(() => screen.state?.phase === "results");
+  assert.equal(await cmd("mode", { mode: "realistic" }), null);
+  await check(() => screen.state.mode === "realistic" && replacement.state.mode === "realistic");
+  assert.equal(a.state.results[0].mode, "normal");
   console.log(
     "80 players + admin + display. Rejected #81. Verified 1,280 taps, 80m per team, reconnect and results. Local batch p95:",
     Math.ceil(samples.sort((a, b) => a - b)[1215]),

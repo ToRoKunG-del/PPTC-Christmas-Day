@@ -2,6 +2,7 @@ import { updateTrack, preview } from "./motion.js";
 import { deer, landscape, colors } from "./art.js";
 const demo = location.pathname === "/preview";
 const studentDemo = demo && new URLSearchParams(location.search).get("player") === "1";
+const simpleDemo = studentDemo && new URLSearchParams(location.search).get("mode") === "normal";
 let demoTap;
 const $ = (s) => document.querySelector(s),
   main = $("#main"),
@@ -55,6 +56,18 @@ const labels = {
   done: "เข้าเส้นชัย!",
 };
 const courses = ["รอบซ้อม", "หมู่บ้านคริสต์มาส", "ป่าหิมะ", "แสงเหนือ"];
+const modes = {
+  normal: ["โหมดปกติ", "กดต่อเนื่อง ไม่มีเหตุการณ์พิเศษ"],
+  realistic: ["โหมดสมจริง", "มีจังหวะหยุด เทอร์โบ ของขวัญ และพายุ"],
+};
+const modeName = (mode) => modes[mode ?? "realistic"][0];
+function modePicker(current, title) {
+  return `<fieldset class="modePicker"><legend>${title}</legend>
+    ${Object.entries(modes).map(([id, [name, detail]]) =>
+      `<label><input name="raceMode" type="radio" value="${id}" ${current === id ? "checked" : ""}>
+        <span><b>${name}</b><small>${detail}</small></span></label>`
+    ).join("")}</fieldset>`;
+}
 const phase = (s) => (s.phase === "paused" ? "paused" : s.signal);
 const seconds = (ms) => Math.max(0, Math.ceil(ms / 1000));
 const clock = (ms) =>
@@ -195,6 +208,7 @@ function config() {
   main.innerHTML = `<form class="card setup"><div class="badge">RACE SETUP</div><h2>ตั้งค่าห้องแข่งขัน</h2>
  <label>จำนวนผู้เล่น (1–80 คน)<input id="capacity" type="number" inputmode="numeric" min="1" max="80" required placeholder="กรอกจำนวนผู้เล่น"></label>
  <label>จำนวนทีม<select id="teamCount"></select></label><p id="summary"></p>
+ ${modePicker("normal", "โหมดการแข่งขัน")}
  <button class="red large">สร้างห้อง ${icon("arrow-right")}</button>
  <a href="/preview" target="_blank" rel="noopener">ดูตัวอย่างสนามแข่ง</a>
  <button class="sub" type="button" id="cancel">${state?.id ? "กลับ" : "ออกจากระบบ"}</button></form>`;
@@ -239,6 +253,7 @@ function config() {
       command("create", {
         capacity: +$("#capacity").value,
         teams: +$("#teamCount").value,
+        mode: $("input[name=raceMode]:checked").value,
         previous: state.id,
       });
     };
@@ -254,7 +269,7 @@ function adminView(s) {
     config();
     return;
   }
-  const k = [s.id, s.phase, s.round, s.capacity].join("-");
+  const k = [s.id, s.phase, s.round, s.capacity, s.mode].join("-");
   if (view !== k) {
     view = k;
     main.className = "control";
@@ -262,6 +277,7 @@ function adminView(s) {
       racing = ["race", "paused"].includes(s.phase);
     main.innerHTML = `<div class="bar"><h2>ห้อง <em>${s.code}</em></h2><a target="_blank" rel="noopener" href="/display">${icon("monitor")} เปิดจอสนามแข่ง</a>
   <button id="new">สร้างห้องใหม่</button><button id="closeRoom">ปิดห้อง</button><button id="logout">ออกจากระบบ</button></div>
+  ${lobby || (s.phase === "results" && s.round < 3) ? modePicker(s.mode, lobby ? "โหมดการแข่งขัน" : "โหมดรอบถัดไป") : ""}
   <div class="panel card"><div><h2 id="count"></h2><p id="database"></p></div>
   ${
     lobby
@@ -273,7 +289,7 @@ function adminView(s) {
           : "<strong>จบการแข่งขัน</strong>"
   }</div>
   ${lobby ? `<div class="bar">ปรับจำนวนผู้เล่น <input id="adjust" type="number" min="${s.teams.length}" max="${s.teams.length * 10}" value="${s.capacity}"><button id="resize">บันทึก</button><small>สูงสุดทีมละ 10 คน • แตะชื่อเพื่อนำออกก่อนเริ่ม</small></div>` : ""}
-  ${s.phase === "race" ? `<div class="bar">สั่งเหตุการณ์ ${["red", "turbo", "gift", "storm", "go"].map((name) => `<button data-event="${name}">${labels[name]}</button>`).join("")}</div>` : ""}
+  ${s.phase === "race" && s.mode !== "normal" ? `<div class="bar">สั่งเหตุการณ์ ${["red", "turbo", "gift", "storm", "go"].map((name) => `<button data-event="${name}">${labels[name]}</button>`).join("")}</div>` : ""}
   ${racing ? '<div class="arena" aria-label="สนามแข่งสด"></div>' : ""}
   <div class="teams" id="grid"></div><div id="history"></div>`;
     $("#closeRoom").onclick = () => confirmAction("ปิดห้องและเก็บผลการแข่งขัน? ผู้เล่นทั้งหมดจะออกจากห้อง", () => command("close"));
@@ -291,6 +307,8 @@ function adminView(s) {
     if ($("#resize"))
       $("#resize").onclick = () =>
         command("resize", { capacity: +$("#adjust").value });
+    for (const option of main.querySelectorAll("[name=raceMode]"))
+      option.onchange = () => command("mode", { mode: option.value });
     for (const b of main.querySelectorAll("[data-act]"))
       b.onclick = () => command(b.dataset.act);
     for (const b of main.querySelectorAll("[data-event]"))
@@ -305,7 +323,7 @@ function adminView(s) {
   }[s.db];
   if ($("#phase"))
     $("#phase").textContent =
-      `${courses[s.round]} • ${labels[phase(s)]} • ${clock(s.limit - Math.max(0, s.elapsed))}`;
+      `${courses[s.round]} • ${modeName(s.mode)} • ${labels[phase(s)]} • ${clock(s.limit - Math.max(0, s.elapsed))}`;
   updateTrack($(".arena"),s);
   const markup = s.teams
     .map(
@@ -335,7 +353,7 @@ function adminView(s) {
   $("#history").innerHTML = s.results
     .map(
       (r) =>
-        `<p>รอบ ${r.round} • ${r.teams
+        `<p>รอบ ${r.round} • ${modeName(r.mode)} • ${r.teams
           .filter((t) => t.rank === 1)
           .map((t) => t.name)
           .join(" / ")} ชนะ</p>`,
@@ -352,7 +370,7 @@ function lobby(s) {
  <div><p>รหัสห้อง</p><em>${s.code}</em><h2>${s.count} / ${s.capacity} คน</h2><p>ออนไลน์ ${s.online} คน</p></div></div>
  <div class="slots">${s.teams.map((t) => `<div style="--team:${colors[t.i]}">${t.name} · ${t.count}</div>`).join("")}</div>`
  }
- <p>เขียวให้กด • แดงให้หยุด • ทองได้ระยะทางสองเท่า</p></div>`;
+ ${s.phase === "empty" ? "" : `<p>${modeName(s.mode)} • ${s.mode === "normal" ? "กดต่อเนื่องจนถึงเส้นชัย" : "เขียวให้กด • แดงให้หยุด • ทองได้ระยะทางสองเท่า"}</p>`}</div>`;
 }
 function track(s) {
   const k = s.id + s.run;
@@ -360,7 +378,7 @@ function track(s) {
     main.className = "course";
     main.innerHTML = `<div class="racebar"><div>${icon("flag")} ${courses[s.round]} · ${s.target} ม.</div><div class="statusLight" id="signal"></div><strong id="timer"></strong></div>
   <div class="arena"></div>
-   <div class="bottom">PPTC CHRISTMAS DAY <span id="cue"></span> <strong>${s.round ? "ROUND 0" + s.round + " / 03" : "PRACTICE"}</strong></div>`;
+   <div class="bottom">${modeName(s.mode)} <span id="cue"></span> <strong>${s.round ? "ROUND 0" + s.round + " / 03" : "PRACTICE"}</strong></div>`;
     view = k;
   }
   const sig = phase(s);
@@ -372,6 +390,7 @@ function track(s) {
   updateTrack($(".arena"),s);
 }
 function cue(s, sig) {
+  if (s.mode === "normal" && sig === "go") return "กดต่อเนื่องจนถึงเส้นชัย!";
   return {
     ready: "มองสัญญาณให้ดี",
     red: "กดตอนนี้จะติดน้ำแข็ง 2 วินาที",
@@ -426,7 +445,7 @@ function push() {
 }
 function player(s) {
   const t = s.teams[s.me.team],
-    k = s.phase + s.run + s.id;
+    k = s.phase + s.run + s.id + s.mode;
   if (view !== k) {
     view = k;
     main.className = s.phase === "lobby" ? "center" : "center playing";
@@ -434,10 +453,11 @@ function player(s) {
     main.innerHTML = s.phase === "lobby"
       ? `<div class="pad card"><div class="badge">${s.me.name} • TEAM 0${t.i + 1}</div>
         <h2>${t.name}</h2><div class="mini running">${deer(t.i)}</div><h2 id="number"></h2><p>รอผู้จัดเริ่มเกม</p>
-        <div class="guide"><b>GO</b> กดปุ่มให้ไว<br><b>STOP</b> หยุดทันที<br><b>×2</b> เร่งความเร็ว</div></div>`
+        <div class="guide"><strong>${modeName(s.mode)}</strong><br>
+        ${s.mode === "normal" ? "กด TAP ต่อเนื่องจนถึงเส้นชัย" : "<b>GO</b> กดปุ่มให้ไว<br><b>STOP</b> หยุดทันที<br><b>×2</b> เร่งความเร็ว"}</div></div>`
       : `<section class="pad card cockpit">
         <div class="teamView">
-          <div class="row identity"><span>${s.me.name} · ทีม ${t.i + 1}</span><span>${courses[s.round]}</span></div>
+          <div class="row identity"><span>${s.me.name} · ทีม ${t.i + 1}</span><span>${courses[s.round]} · ${modeName(s.mode)}</span></div>
           <div class="row teamLine"><h2>${t.name}</h2>
             <div id="position">${icon("trophy")}<span></span></div><strong id="timer"></strong>
           </div>
@@ -451,7 +471,7 @@ function player(s) {
         </div>
         <div class="actionZone">
           <button id="tap"></button><h3 id="guide"></h3><p id="personal"></p>
-          ${studentDemo ? '<a class="tryStudent" href="/preview">← กลับสนามตัวอย่าง</a>' : ""}
+          ${studentDemo ? `<div class="demoLinks"><a class="tryStudent" href="/preview">← สนามตัวอย่าง</a><a class="tryStudent" href="/preview?player=1${simpleDemo ? "" : "&amp;mode=normal"}">ลอง${simpleDemo ? "โหมดสมจริง" : "โหมดปกติ"} →</a></div>` : ""}
         </div></section>`;
     if ($("#tap")) {
       $("#tap").onpointerdown = (e) => {
@@ -547,7 +567,7 @@ function render(s) {
     if (hostOK) adminView(s);
     return;
   }
-  const k = [s.phase, s.id, s.round, s.count, s.online, s.capacity].join(":");
+  const k = [s.phase, s.id, s.round, s.count, s.online, s.capacity, s.mode].join(":");
   if (s.phase === "results") {
     if (k !== view) {
       view = k;
@@ -621,7 +641,7 @@ socket.on("released", () => {
   home();
   toast("ที่นั่งถูกย้ายหรือผู้จัดเปิดห้องใหม่แล้ว");
 });
-if(demo){$("#status").textContent="ตัวอย่าง";demoTap=preview(main,studentDemo ? player : null)}
+if(demo){$("#status").textContent="ตัวอย่าง";demoTap=preview(main,studentDemo ? player : null,simpleDemo)}
 else if (!display) home();
 else {
   main.className = "center";

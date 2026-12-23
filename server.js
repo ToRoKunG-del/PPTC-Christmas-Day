@@ -13,6 +13,7 @@ import {
   end,
   advance,
   raceTeams,
+  setMode,
 } from "./race.js";
 import { tap } from "./race.js";
 import { fileURLToPath } from "node:url";
@@ -54,6 +55,7 @@ let game = null,
 if (db) {
   game = (await store()) || null;
   if (game?.archived) game = null;
+  if (game) game.mode ??= "realistic";
   if (game?.phase === "race") game.phase = "paused";
 }
 const queue = new Map();
@@ -170,6 +172,7 @@ function info() {
     round,
     capacity,
     teams: raceTeams(game),
+    mode: game.mode,
     run,
     elapsed,
     signal,
@@ -230,7 +233,7 @@ function drop(p) {
 function command(b) {
   if (b.action === "create") {
     if (game && game.id !== b.previous) throw Error("ข้อมูลห้องเปลี่ยนแล้ว");
-    const next = create(b.capacity, b.teams);
+    const next = create(b.capacity, b.teams, b.mode);
     if (game) {
       save();
       game.players.forEach(drop);
@@ -239,6 +242,9 @@ function command(b) {
   } else {
     if (!game || b.id !== game.id) throw Error("ไม่พบห้อง");
     switch (b.action) {
+      case "mode":
+        setMode(game, b.mode);
+        break;
       case "close":
         game.archived = true;
         game.players.forEach(drop);

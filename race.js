@@ -13,7 +13,20 @@ export const points = [100, 80, 60, 50, 40, 30, 20, 10];
 function ensure(ok, msg) {
   if (!ok) throw Error(msg);
 }
-export function create(capacity, teamCount) {
+function checkMode(mode) {
+  ensure(mode === "normal" || mode === "realistic", "กรุณาเลือกโหมดการแข่งขัน");
+}
+export function setMode(g, mode) {
+  checkMode(mode);
+  ensure(
+    g.phase === "lobby" || (g.phase === "results" && g.round < 3),
+    "เปลี่ยนโหมดได้ก่อนเริ่มรอบเท่านั้น",
+  );
+  g.mode = mode;
+}
+// Clients and saved rooms from before mode selection used the full event schedule.
+export function create(capacity, teamCount, mode = "realistic") {
+  checkMode(mode);
   ensure(
     Number.isInteger(capacity) && capacity >= 1 && capacity <= 80,
     "ระบุจำนวนผู้เล่น 1–80 คน",
@@ -30,6 +43,7 @@ export function create(capacity, teamCount) {
     code: String(randomInt(100000, 1000000)),
     capacity,
     phase: "lobby",
+    mode,
     round: 0,
     players: [],
     results: [],
@@ -118,6 +132,7 @@ export function pause(g) {
 function schedule(g) {
   const x = g.elapsed;
   if (x < 0) return ["ready", 0];
+  if (g.mode === "normal") return ["go", g.limit];
   if (g.round === 0)
     return x < 5000
       ? ["go", 5000]
@@ -146,7 +161,7 @@ function schedule(g) {
 function signal(g) {
   if (g.manual && g.elapsed >= g.manual.end) g.manual = null;
   let [s, until] = schedule(g);
-  if (g.manual) {
+  if (g.mode !== "normal" && g.manual) {
     const { name, end } = g.manual;
     const warn = name === "red" && end - g.elapsed > 3500;
     s = warn ? "warn" : name;
@@ -172,6 +187,7 @@ function signal(g) {
   g.until = until;
 }
 export function effect(g, name) {
+  ensure(g.mode !== "normal", "โหมดปกติไม่มีเหตุการณ์พิเศษ");
   ensure(
     g.phase === "race" &&
       g.elapsed >= 0 &&
@@ -268,7 +284,7 @@ export function end(g) {
     t.earned = points[t.rank - 1] * (g.round === 3 ? 2 : 1);
     t.score += t.earned;
   }
-  g.results.push({ round: g.round, teams: structuredClone(g.teams) });
+  g.results.push({ round: g.round, mode: g.mode, teams: structuredClone(g.teams) });
   g.phase = "results";
   g.signal = "";
 }

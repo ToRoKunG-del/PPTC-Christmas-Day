@@ -151,10 +151,11 @@ export function updateTrack(root, s) {
 }
 
 // Isolated preview, no connection to a live room or score writes.
-export function preview(main, showPlayer) {
+export function preview(main, showPlayer, simple = false) {
   const states = ["go", "red", "turbo", "gift", "bonus", "storm"];
   const s = {
     run: "demo",
+    mode: simple ? "normal" : "realistic",
     phase: "race",
     target: 800,
     elapsed: 0,
@@ -162,7 +163,7 @@ export function preview(main, showPlayer) {
       name,
       i,
       rank: i + 1,
-      d: 310 - 130 * i,
+      d: simple ? 0 : 310 - 130 * i,
       count: 1,
       gift: 0,
     })),
@@ -179,7 +180,8 @@ export function preview(main, showPlayer) {
     main.innerHTML = `<section class="card"><div class="badge">REINDEER RACE</div><h2>ตัวอย่างสนามแข่ง</h2>
  <div class="controls">${states.map((a) => `<button data-demo="${a}">${a === "red" ? "ติดน้ำแข็ง" : labels[a]}</button>`).join("")}</div>
  <div class="arena"></div><p>สนามจำลอง • ไม่มีผลต่อคะแนนในห้องจริง</p>
- <a class="tryStudent" href="/preview?player=1">ลองกดแข่งแบบนักเรียน →</a></section>`;
+ <div class="demoLinks"><a class="tryStudent" href="/preview?player=1&amp;mode=normal">ลองโหมดปกติ →</a>
+ <a class="tryStudent" href="/preview?player=1">ลองโหมดสมจริง →</a></div></section>`;
   }
   let mode = "go",
     start = performance.now(),
@@ -206,21 +208,24 @@ export function preview(main, showPlayer) {
     last = now;
     s.elapsed += dt;
     const lead = s.teams[0];
-    if (showPlayer && lead.finish != null) {
-      if (s.elapsed - lead.finish < 2300) return;
+    if (showPlayer && (lead.finish != null || s.elapsed >= s.limit)) {
+      if (lead.finish != null && s.elapsed - lead.finish < 2300) return;
       lead.finish = null;
       s.me.taps = 0;
       s.teams.forEach((t) => (t.d = 0));
       s.limit = s.elapsed + 120000;
       show("go");
     }
-    if (now - start > (mode === "bonus" ? 2050 : mode === "red" ? 3200 : 4500))
+    if (
+      !simple &&
+      now - start > (mode === "bonus" ? 2050 : mode === "red" ? 3200 : 4500)
+    )
       show(states[(states.indexOf(mode) + 1) % states.length]);
     s.signal = mode === "red" || mode === "bonus" ? "go" : mode;
     for (const t of s.teams) {
       t.ice = mode === "red" && t.i === 0 ? 1 : 0;
       t.gift = Math.min(9, Math.floor((now - start) / 460));
-      if (!t.ice)
+      if (!t.ice && !(simple && t === lead))
         t.d +=
           dt *
           (t.i ? 0.014 : 0.018) *
