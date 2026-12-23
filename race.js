@@ -98,6 +98,7 @@ export function start(g, practice = false) {
       finish: null,
       gift: 0,
       won: false,
+      bonusAt: null,
       rank: 0,
       earned: 0,
     });
@@ -227,6 +228,7 @@ export function tap(g, p, b, clock = g.elapsed) {
     if (t.gift >= 10 * t.count) {
       t.d += 30;
       t.won = true;
+      t.bonusAt = x;
     }
   }
   if (t.d >= g.target) {
@@ -234,6 +236,15 @@ export function tap(g, p, b, clock = g.elapsed) {
     t.finish = x;
   }
   return n;
+}
+// Share only counts with spectators. Ice can affect just part of a team.
+export function raceTeams(g) {
+  if (!["race", "paused"].includes(g.phase)) return g.teams;
+  const teams = g.teams.map(t => ({ ...t, ice: 0 }));
+  for (const p of g.players) {
+    if (p.penalty || (g.elapsed >= 0 && p.frozen > g.elapsed)) teams[p.team].ice++;
+  }
+  return teams;
 }
 export const order = (a, b) =>
   b.d - a.d || (a.finish ?? Infinity) - (b.finish ?? Infinity) || 0;

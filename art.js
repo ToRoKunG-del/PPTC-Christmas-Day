@@ -48,13 +48,20 @@ export function landscape() {
 function parcel(x, y, s, c, r) {
   return `<g transform="translate(${x} ${y}) rotate(${r}) scale(${s})" stroke="#46253d" stroke-width="4"><rect x="-38" width="76" height="65" rx="6" fill="${c}"/><rect x="-43" y="-3" width="86" height="19" rx="5" fill="${c}"/><path fill="#ffe374" d="M-8-2H8v67H-8zM0-2Q-44-9-24-23-12-34 0-2 15-42 27-21 35-8 0-2Z"/></g>`;
 }
-export function deer(i = 0) {
+export function deer(i = 0, racing = false) {
   const color = colors[i];
-  const leg = (x, y, deg, back) =>
+  const stride = (x,y,angle,far) => `<g transform="translate(${x} ${y})" fill="${far?"#95422a":"#df7b36"}">
+    <g class="haunch ${angle>0?"hind":"fore"} ${far?"far":""}">
+    <path d="M-21 4Q-21-19 2-15Q26-15 19 18L11 50Q0 65-13 47Z"/>
+    <g transform="translate(0 44)"><g class="ankle">
+      <path d="M-12-2Q0-14 12 0L10 53H-10Z"/>
+      <path fill="#402336" d="M-11 37H11L22 55Q24 64 12 64H-13Z"/>
+    </g></g></g></g>`;
+  const leg = racing ? stride : (x, y, deg, back) =>
     `<g transform="translate(${x} ${y}) rotate(${deg})"><g class="leg ${back ? "other" : ""}"><path d="M-18-7q-9 24 5 46l-10 37q-2 16 19 10l20-40q6-8 5-42" fill="${back ? "#91402c" : "#d36c30"}"/><path fill="#46253d" d="M-19 62q17-5 25 10L0 86q-3 9-21 5L-26 81Z"/></g></g>`;
   return `<svg class="deer" viewBox="0 0 700 420" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
- <g stroke-linecap="round" stroke-linejoin="round" transform="rotate(-8 350 256)">
- <g fill="none" stroke="#ffe390" stroke-width="5"><path d="M208 251Q337 337 492 202M231 264Q380 350 498 209"/></g>
+ <g stroke-linecap="round" stroke-linejoin="round" transform="rotate(${racing?0:-8} 350 256)">
+ <g class="reins" fill="none" stroke="#ffe390" stroke-width="7"><path d="M208 251Q337 337 492 202M231 264Q380 350 498 209"/></g>
  <g class="sled" stroke="#42223c" stroke-width="6">
  ${parcel(82, 214, 1, "#29ceb0", -17)}${parcel(177, 179, 1.17, "#fc4b46", 10)}${parcel(132, 239, 1.23, "#4091ed", -8)}
  <path fill="none" stroke="#ffd259" stroke-width="13" d="M97 329l-27 44m150-44-21 44M32 375h198q50 0 54-40"/>

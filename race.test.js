@@ -10,7 +10,30 @@ import {
   effect,
   pause,
   remove,
+  raceTeams,
 } from "./race.js";
+test("show partial and full ice only on the affected team until thaw", () => {
+  const g = create(4, 2);
+  for (let i = 0; i < 4; i++) join(g, i, "racer" + i);
+  start(g);
+  const ice = () => raceTeams(g).map(t => t.ice);
+  assert.deepEqual(ice(), [0, 0]);
+  advance(g, 3100);
+  effect(g, "red");
+  advance(g, 1100);
+  advance(g, 500);
+  const teammates = g.players.filter(p => p.team === 0);
+  for (const [index, p] of teammates.entries()) {
+    tap(g, p, { run: g.run, segment: g.sequence, seq: 1, n: 1 });
+    assert.deepEqual(ice(), [index + 1, 0]);
+  }
+  advance(g, 3000);
+  pause(g);
+  assert.deepEqual(ice(), [2, 0]);
+  pause(g);
+  advance(g, 2001);
+  assert.deepEqual(ice(), [0, 0]);
+});
 test("all capacities 1 to 80, even distribution, duplicate joins and hard cap", () => {
   for (let n = 1; n <= 80; n++) {
     const g = create(n, Math.min(n, 8));
@@ -100,12 +123,15 @@ test("gift only once per segment, reject stale batches and stop after finish", (
   }
   assert.equal(g.teams[0].d, 90);
   assert.equal(g.teams[0].won, true);
+  assert.equal(raceTeams(g)[0].bonusAt, 500 + 4 * 520);
   const old = g.sequence;
   effect(g, "red");
   assert.equal(tap(g, p, { run: g.run, segment: old, seq: 7, n: 2 }), 0);
   assert.equal(p.penalty, false);
   end(g);
   assert.equal(shot(8), 0);
+  start(g);
+  assert.equal(raceTeams(g)[0].bonusAt, null);
 });
 
 test("allow packet jitter but do not compound early-arrival credit", () => {

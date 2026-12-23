@@ -1,12 +1,31 @@
+import { updateTrack, preview } from "./motion.js";
+const demo = location.pathname === "/preview";
 import { deer, landscape, colors } from "./art.js";
 const $ = (s) => document.querySelector(s),
   main = $("#main"),
-  socket = io({ transports: ["websocket", "polling"], tryAllTransports: true });
+  socket = io({ autoConnect: !demo, transports: ["websocket", "polling"], tryAllTransports: true });
 const admin = location.pathname === "/admin",
   display = location.pathname === "/display";
 const code =
   new URLSearchParams(location.search).get("room")?.match(/^\d{6}$/)?.[0] || "";
 const icon = (name) => `<i data-i="${name}"></i>`;
+if (admin || display || demo) {
+  const motion = document.createElement("button");
+  motion.id = "animationMode";
+  const setMotion = enabled => {
+    document.body.classList.toggle("staticRace", !enabled);
+    motion.setAttribute("aria-pressed", String(enabled));
+    motion.title = enabled ? "ปิดภาพเคลื่อนไหว" : "เปิดภาพเคลื่อนไหว";
+    motion.innerHTML = icon(enabled ? "clapperboard" : "image") + "<span>ภาพเคลื่อนไหว</span>";
+  };
+  setMotion(localStorage.raceMotion !== "off");
+  motion.onclick = () => {
+    const enable = document.body.classList.contains("staticRace");
+    localStorage.raceMotion = enable ? "on" : "off";
+    setMotion(enable);
+  };
+  $("#sound").before(motion);
+}
 $("#world").innerHTML = landscape();
 let state,
   view = "",
@@ -173,6 +192,7 @@ function config() {
  <label>จำนวนผู้เล่น (1–80 คน)<input id="capacity" type="number" inputmode="numeric" min="1" max="80" required placeholder="กรอกจำนวนผู้เล่น"></label>
  <label>จำนวนทีม<select id="teamCount"></select></label><p id="summary"></p>
  <button class="red large">สร้างห้อง ${icon("arrow-right")}</button>
+ <a href="/preview" target="_blank" rel="noopener">ดูตัวอย่างสนามแข่ง</a>
  <button class="sub" type="button" id="cancel">${state?.id ? "กลับ" : "ออกจากระบบ"}</button></form>`;
   $("#capacity").oninput = () => {
     const n = Number($("#capacity").value);
@@ -250,6 +270,7 @@ function adminView(s) {
   }</div>
   ${lobby ? `<div class="bar">ปรับจำนวนผู้เล่น <input id="adjust" type="number" min="${s.teams.length}" max="${s.teams.length * 10}" value="${s.capacity}"><button id="resize">บันทึก</button><small>สูงสุดทีมละ 10 คน • แตะชื่อเพื่อนำออกก่อนเริ่ม</small></div>` : ""}
   ${s.phase === "race" ? `<div class="bar">สั่งเหตุการณ์ ${["red", "turbo", "gift", "storm", "go"].map((name) => `<button data-event="${name}">${labels[name]}</button>`).join("")}</div>` : ""}
+  ${racing ? '<div class="arena" aria-label="สนามแข่งสด"></div>' : ""}
   <div class="teams" id="grid"></div><div id="history"></div>`;
     $("#closeRoom").onclick = () => confirmAction("ปิดห้องและเก็บผลการแข่งขัน? ผู้เล่นทั้งหมดจะออกจากห้อง", () => command("close"));
     $("#new").onclick = () => {
@@ -281,6 +302,7 @@ function adminView(s) {
   if ($("#phase"))
     $("#phase").textContent =
       `${courses[s.round]} • ${labels[phase(s)]} • ${clock(s.limit - Math.max(0, s.elapsed))}`;
+  updateTrack($(".arena"),s);
   const markup = s.teams
     .map(
       (
@@ -333,14 +355,7 @@ function track(s) {
   if (k !== view) {
     main.className = "course";
     main.innerHTML = `<div class="racebar"><div>${icon("flag")} ${courses[s.round]} · ${s.target} ม.</div><div class="statusLight" id="signal"></div><strong id="timer"></strong></div>
-  <div class="lanes">${s.teams
-    .map(
-      (t) => `<div class="lane" style="--team:${colors[t.i]}">
-   <div class="teamName"><b id="r${t.i}"></b>${t.name}</div>
-   <div class="path"><div class="trail" id="trail${t.i}"></div><div class="racer" id="d${t.i}">${deer(t.i)}</div></div>
-   <div class="meters" id="m${t.i}"></div></div>`,
-    )
-    .join("")}</div>
+  <div class="arena"></div>
    <div class="bottom">PPTC CHRISTMAS DAY <span id="cue"></span> <strong>${s.round ? "ROUND 0" + s.round + " / 03" : "PRACTICE"}</strong></div>`;
     view = k;
   }
@@ -350,26 +365,7 @@ function track(s) {
     sig === "ready" ? seconds(-s.elapsed) : labels[sig];
   $("#signal").dataset.light = sig;
   $("#cue").textContent = cue(s, sig);
-  for (const t of s.teams) {
-    const progress = (100 * t.d) / s.target + "%";
-    $("#d" + t.i).style.left = progress;
-    $("#d" + t.i).classList.toggle(
-      "running",
-      !["paused", "ready", "red", "warn"].includes(sig) &&
-        t.finish == null &&
-        t.count > 0,
-    );
-    $("#trail" + t.i).style.width = progress;
-    $("#m" + t.i).textContent =
-      t.finish != null
-        ? "FINISH"
-        : sig === "gift"
-          ? t.won
-            ? "+30 M"
-            : t.gift + "/" + 10 * t.count
-          : Math.floor(t.d) + " m";
-    $("#r" + t.i).textContent = "#" + (t.rank || "–");
-  }
+  updateTrack($(".arena"),s);
 }
 function cue(s, sig) {
   return {
@@ -529,6 +525,9 @@ function render(s) {
     } else track(s);
   } else if (s.me) player(s);
 }
+socket.on("track", frame => {
+  if(admin && hostOK && state?.run === frame.run && state.phase === "race") updateTrack($(".arena"),frame)
+});
 socket.on("state", (s) => {
   if (!display && !admin && !s.me) return;
   if (
@@ -582,7 +581,8 @@ socket.on("released", () => {
   home();
   toast("ที่นั่งถูกย้ายหรือผู้จัดเปิดห้องใหม่แล้ว");
 });
-if (!display) home();
+if(demo){$("#status").textContent="ตัวอย่าง";preview(main)}
+else if (!display) home();
 else {
   main.className = "center";
   main.innerHTML = "<h2>กำลังเชื่อมต่อสนาม…</h2>";

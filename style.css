@@ -528,80 +528,6 @@ em {
 .racebar strong {
   font: 1.55em L;
 }
-.lanes {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.6vh;
-  min-height: 0;
-}
-.lane {
-  flex: 1;
-  max-height: 18vh;
-  min-height: 0;
-  background: linear-gradient(0deg, #b6dcfc, #fff);
-  border-radius: 15px;
-  overflow: hidden;
-  box-shadow: 0 3px #265080;
-}
-.teamName {
-  height: 100%;
-  width: 22%;
-  background: #0a244a;
-  color: var(--team);
-  font: clamp(15px, 1.55vw, 32px) L;
-  box-shadow: inset 7px 0 var(--team);
-  padding-left: 18px;
-}
-.teamName b {
-  color: #fff;
-}
-.path {
-  flex: 1;
-  position: relative;
-  height: 100%;
-  margin: 0 4vw 0 5vw;
-}
-.path:after {
-  content: "";
-  position: absolute;
-  height: 100%;
-  width: 1.7vh;
-  left: 100%;
-  top: 0;
-  background: repeating-conic-gradient(#153056 0 25%, white 25% 50%) 0 0/1.7vh
-    1.7vh;
-}
-.trail {
-  position: absolute;
-  top: 55%;
-  height: 12%;
-  border-radius: 2em;
-  background: var(--team);
-  transition: width 0.19s linear;
-  box-shadow: 0 2px #18467547;
-}
-.racer {
-  height: 100%;
-  width: min(13vh, 10vw);
-  position: absolute;
-  transform: translateX(-50%);
-  transition: left 0.19s linear;
-  z-index: 1;
-  display: grid;
-  align-items: center;
-}
-.racer .deer {
-  height: 100%;
-  max-height: 100%;
-}
-.meters {
-  width: 11%;
-  color: #0c2d56;
-  text-align: center;
-  font: clamp(14px, 1.85vw, 34px) L;
-}
 .bottom {
   font:
     clamp(14px, 2vh, 20px) L,
@@ -936,7 +862,7 @@ progress {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *:not(.arena *) {
     animation: none !important;
   }
 }

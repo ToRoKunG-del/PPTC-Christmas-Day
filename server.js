@@ -12,6 +12,7 @@ import {
   effect,
   end,
   advance,
+  raceTeams,
 } from "./race.js";
 import { tap } from "./race.js";
 import { fileURLToPath } from "node:url";
@@ -97,10 +98,10 @@ app.use((req, res, next) => {
 app.get("/healthz", (req, res) =>
   res.json({ ok: true, storage: healthy ? "ready" : db ? "retry" : "memory" }),
 );
-app.get(["/", "/admin", "/display", "/play"], (req, res) =>
+app.get(["/", "/admin", "/display", "/play", "/preview"], (req, res) =>
   res.sendFile(root + "index.html"),
 );
-for (const file of ["app.js", "art.js", "style.css"])
+for (const file of ["app.js", "art.js", "style.css", "motion.js", "motion.css"])
   app.get("/" + file, (req, res) => res.sendFile(root + file));
 app.use(
   "/icons",
@@ -155,7 +156,6 @@ function info() {
     phase,
     round,
     capacity,
-    teams,
     run,
     elapsed,
     signal,
@@ -169,7 +169,7 @@ function info() {
     phase,
     round,
     capacity,
-    teams,
+    teams: raceTeams(game),
     run,
     elapsed,
     signal,
@@ -385,7 +385,9 @@ setInterval(() => {
       lastSend = now;
       return;
     }
-    io.to("display").volatile.emit("state", { ...info(), code: game.code });
+    const frame = info();
+    io.to("display").volatile.emit("state", { ...frame, code: game.code });
+    io.to("admin").volatile.emit("track", frame);
     dirty = true;
   }
   if (now - lastSend >= 500) {
