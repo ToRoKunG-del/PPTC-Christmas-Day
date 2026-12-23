@@ -17,12 +17,17 @@ export function credit(recent, n, now) {
   return accepted;
 }
 
-// If network jitter makes a batch arrive slightly early, wait for room.
-// Never move the clock forward or grant taps against a future second.
+// Wait at most one batch interval plus 50 ms for network jitter. When
+// overloaded, take a partial batch without waiting for the next whole batch.
+export const MAX_WAIT = BATCH_MS + 50;
 export function batchWait(recent, n, now) {
   if (!recent || !validCount(n)) return 0;
-  const index = recent.length + n - TAP_LIMIT - 1;
-  if (index < 0) return 0;
-  const remaining = recent[index] + 1000 - now;
-  return remaining > 0 && remaining <= 150 ? Math.ceil(remaining) + 1 : 0;
+  const first = recent.length - TAP_LIMIT;
+  const due = (i) => (i < 0 ? 0 : Math.max(0, recent[i] + 1000 - now));
+  const cutoff = Math.min(MAX_WAIT, due(first) + 100);
+  for (let i = first + n - 1; i >= first; i--) {
+    const wait = due(i);
+    if (wait <= cutoff) return Math.ceil(wait);
+  }
+  return 0;
 }

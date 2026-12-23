@@ -1,4 +1,4 @@
-import { batchWait } from "./taps.js";
+import { batchWait, MAX_WAIT, validCount } from "./taps.js";
 import express from "express";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
@@ -368,28 +368,46 @@ io.on("connection", (s) => {
       cb(e.message);
     }
   });
-  s.on("tap", (b, cb) => {
-    if (!game || !s.data.key || !b) return;
-    const room = game;
-    const player = user(s);
-    const time = () => room.elapsed + performance.now() - last;
-    const apply = () => {
-      // A reconnect, pause, signal change or new round can invalidate a batch.
-      const count =
-        game === room && s.connected && user(s) === player
-          ? tap(room, player, b, time())
-          : 0;
+  // Keep at most two packets per connection in arrival order, even when
+  // jitter makes the next one arrive before a delayed timer fires.
+  const pending = [];
+  function drainTaps() {
+    while (pending.length) {
+      const { room, player, b, cb, deadline } = pending[0];
+      let count = 0;
+      if (game === room && s.connected && user(s) === player) {
+        const now = performance.now();
+        const clock = room.elapsed + now - last;
+        if (
+          room.phase === "race" && room.elapsed >= 0 &&
+          b.run === room.run && b.segment === room.sequence &&
+          b.seq > player.seq && player.frozen <= room.elapsed &&
+          !["warn", "red"].includes(room.signal)
+        ) {
+          const wait = batchWait(player.recent, b.n, clock);
+          // Timers may fire early. Recheck the actual clock before scoring.
+          if (wait && now + wait <= deadline) {
+            setTimeout(drainTaps, wait);
+            return;
+          }
+        }
+        count = tap(room, player, b, clock);
+      }
+      pending.shift();
       if (typeof cb === "function") cb(count);
-    };
-    const wait =
-      player && room.phase === "race" && room.elapsed >= 0 &&
-      b.run === room.run && b.segment === room.sequence &&
-      Number.isSafeInteger(b.seq) && b.seq > player.seq &&
-      player.frozen <= room.elapsed && !["warn", "red"].includes(room.signal)
-        ? batchWait(player.recent, b.n, time())
-        : 0;
-    if (wait) setTimeout(apply, wait);
-    else apply();
+    }
+  }
+  s.on("tap", (b, cb) => {
+    const player = game && s.data.key && user(s);
+    if (
+      !player || !Number.isSafeInteger(b?.seq) || !validCount(b.n) ||
+      pending.length >= 2
+    ) {
+      if (typeof cb === "function") cb(0);
+      return;
+    }
+    pending.push({ room: game, player, b, cb, deadline: performance.now() + MAX_WAIT + 2 });
+    if (pending.length === 1) drainTaps();
   });
   s.on("disconnect", () => {
     if (s.data.key && online.get(s.data.key) === s) {

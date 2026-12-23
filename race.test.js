@@ -359,6 +359,27 @@ test("alternating batches sustain 10 per second with jitter and no early scores"
   assert.equal(accepted, 300);
 });
 
+test("late packets and partial batches keep their available slots", () => {
+  const recent = [];
+  let accepted = 0;
+  for (let i = 0; i < 40; i++) {
+    const at = i * 250 + (i === 1 ? 215 : 0);
+    const n = i % 2 ? 2 : 3;
+    const wait = batchWait(recent, n, at);
+    accepted += credit(recent, n, at + wait);
+  }
+  assert.equal(accepted, 100);
+  const overloaded = [];
+  let total = 0;
+  for (let i = 0; i < 40; i++) {
+    const at = i * 250 + (i % 8 === 3 ? 15 : 0);
+    const wait = batchWait(overloaded, 3, at);
+    total += credit(overloaded, 3, at + wait);
+    assert.ok(overloaded.length <= 10);
+  }
+  assert.equal(total, 100);
+});
+
 test("overload never exceeds ten in a rolling second", () => {
   const recent = [],
     times = [];
