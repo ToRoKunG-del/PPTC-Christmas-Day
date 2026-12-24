@@ -2,6 +2,40 @@
 export const TAP_LIMIT = 10;
 export const BATCH_MS = 250;
 export const MAX_BATCH = Math.ceil((TAP_LIMIT * BATCH_MS) / 1000);
+export const GRACE_MS = 800;
+export const RUSH_MS = 500;
+export const MAX_AGE = 1300;
+
+// Convert a batch from one calibrated monotonic clock to race time.
+// Discard invalid samples individually so a late tap cannot erase valid ones.
+export function tapTimes(packet, cutoff, limit, arrival) {
+  if (
+    !Number.isFinite(cutoff) ||
+    !Number.isFinite(arrival) ||
+    !validCount(packet.n) ||
+    !Array.isArray(packet.times) ||
+    packet.times.length !== packet.n ||
+    arrival >= limit + GRACE_MS
+  )
+    return [];
+  const result = [];
+  for (const stamp of packet.times) {
+    if (!Number.isFinite(stamp) || stamp < 0 || stamp >= cutoff) continue;
+    const time = limit + (stamp - cutoff);
+    if (time < 0 || time > arrival + 25 || arrival - time > MAX_AGE) continue;
+    result.push(Math.floor(Math.min(time, arrival)));
+  }
+  return result;
+}
+
+export function creditTimes(recent, times, earliest) {
+  let count = 0;
+  for (const time of times) {
+    if (time >= earliest && time >= (recent.at(-1) ?? 0))
+      count += credit(recent, 1, time);
+  }
+  return count;
+}
 
 export function validCount(n) {
   return Number.isInteger(n) && n > 0 && n <= MAX_BATCH;

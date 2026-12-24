@@ -27,6 +27,7 @@ function socket() {
     ackTimeout: 3000,
   });
   sockets.push(s);
+  s.on("latency", (reply) => reply(performance.now()));
   s.on("state", (state) => (s.state = state));
   return s;
 }
@@ -94,6 +95,8 @@ try {
   );
   assert.equal(await cmd("start"), null);
   await check(() => players.every((s) => s.state?.signal === "go"));
+  await check(() => a.state.players.every((p) => Number.isFinite(p.rtt)));
+  assert.ok(players.every((s) => Number.isFinite(s.state.me.cutoff)));
   assert.ok(
     players.every((s) => s.state.target === 650 && s.state.limit === 31000),
   );
@@ -160,7 +163,40 @@ try {
       screen.state?.target === 123 &&
       screen.state?.limit === 2000,
   );
+  await check(() => replacement.state?.signal === "go");
+  const cutoff = replacement.state.me.cutoff;
+  assert.ok(Number.isFinite(cutoff));
+  await check(() => replacement.state?.signal === "turbo");
+  await delay(15);
+  const stamp = performance.now();
+  assert.ok(stamp < cutoff);
+  const late = {
+    run: replacement.state.run,
+    segment: replacement.state.sequence,
+    seq: 1,
+    n: 1,
+    times: [stamp],
+  };
+  await check(
+    () =>
+      screen.state?.checking && a.state.checking && replacement.state.checking,
+  );
+  assert.equal(await replacement.emitWithAck("tap", late), 1);
+  assert.equal(await replacement.emitWithAck("tap", late), 0);
+  assert.equal(
+    await replacement.emitWithAck("tap", {
+      ...late,
+      seq: 2,
+      times: [performance.now()],
+    }),
+    0,
+  );
+  assert.equal(
+    await replacement.emitWithAck("tap", { ...late, seq: 3, times: undefined }),
+    0,
+  );
   await check(() => screen.state?.phase === "results");
+  assert.equal(screen.state.teams[replacement.state.me.team].d, 2);
   assert.ok(await cmd("start"));
   console.log(
     "16 teams of 5 + admin + display. Rejected #81. Verified 8,000 taps at 800/s, 500m per team, a move from slot 9 to 1, reconnect and results. Local batch p95:",

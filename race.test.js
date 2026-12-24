@@ -1,4 +1,13 @@
-import { TAP_LIMIT, MAX_BATCH, BATCH_MS, batchWait, credit } from "./taps.js";
+import {
+  TAP_LIMIT,
+  MAX_BATCH,
+  BATCH_MS,
+  batchWait,
+  credit,
+  tapTimes,
+  creditTimes,
+  GRACE_MS,
+} from "./taps.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { colors, names, ranks, points } from "./teams.js";
@@ -110,7 +119,10 @@ test("unequal teams gain five metres per person-wide tap and finish together", (
       advance(g, 1000);
     }
     assert.equal(g.phase, "results");
-    assert.deepEqual(g.teams.map((t) => t.rank), [1, 1]);
+    assert.deepEqual(
+      g.teams.map((t) => t.rank),
+      [1, 1],
+    );
   }
 });
 
@@ -119,10 +131,16 @@ test("turbo and storm scale equal effort equally across team sizes", () => {
   for (let i = 0; i < 7; i++) join(g, String(i), "P" + i);
   start(g);
   advance(g, 3000);
-  for (const [seq, signal, distance] of [[1, "storm", 7.5], [2, "turbo", 37.5]]) {
+  for (const [seq, signal, distance] of [
+    [1, "storm", 7.5],
+    [2, "turbo", 37.5],
+  ]) {
     effect(g, signal);
     for (const p of g.players)
-      assert.equal(tap(g, p, { run: g.run, segment: g.sequence, seq, n: 3 }), 3);
+      assert.equal(
+        tap(g, p, { run: g.run, segment: g.sequence, seq, n: 3 }),
+        3,
+      );
     for (const t of g.teams) assert.equal(t.d, distance);
   }
 });
@@ -134,13 +152,15 @@ test("normal mode has uninterrupted, unmodified taps in practice and all three r
     start(g, round === 0);
     assert.equal(g.signal, "ready");
     advance(g, 3000);
-    const sequence = g.sequence;
+    const beforePause = g.sequence;
     assert.throws(() => setMode(g, "realistic"));
     for (const name of ["red", "go", "storm", "gift", "turbo"])
       assert.throws(() => effect(g, name));
     pause(g);
     assert.throws(() => setMode(g, "realistic"));
     pause(g);
+    const sequence = g.sequence;
+    assert.equal(sequence, beforePause + 1);
     let n = 0;
     for (let ms = 0; ms < g.limit; ms += 100) {
       assert.equal(g.signal, "go");
@@ -550,4 +570,75 @@ test("canvas pauses, crosses the finish and resets without stale progress", () =
   assert.equal(position(r, 60), 100);
   laneState(r, { slot: 0, d: 0 }, 70, true);
   assert.equal(position(r, 70), 0);
+});
+
+test("clock calibration accepts only pre-cutoff taps within the review window", () => {
+  const convert = (times, arrival, cutoff = 32000) =>
+    tapTimes({ n: times.length, times }, cutoff, 5000, arrival);
+  assert.deepEqual(convert([31900, 31999, 32000], 5500), [4900, 4999]);
+  assert.deepEqual(convert([31999], 5799), [4999]);
+  assert.deepEqual(convert([31999], 5800), []);
+  assert.deepEqual(convert([30200, 32001, NaN], 5500), []);
+  assert.deepEqual(convert([31700], 4400), []);
+  assert.deepEqual(convert([31200], 4500, null), []);
+  assert.deepEqual(
+    tapTimes({ n: 1, times: [31800, 31900] }, 32000, 5000, 5010),
+    [],
+  );
+});
+
+test("delayed ordered taps preserve the rolling cap even when several batches arrive together", () => {
+  const recent = [];
+  let total = 0;
+  for (let i = 0; i < 40; i++) {
+    const stamps = Array.from(
+      { length: i % 2 ? 2 : 3 },
+      (_, j) => Math.floor(i / 2) * 500 + (i % 2 ? 300 : 0) + 100 * j,
+    );
+    const times = tapTimes(
+      { n: stamps.length, times: stamps },
+      10000,
+      10000,
+      stamps.at(-1) + 400,
+    );
+    total += creditTimes(recent, times, 0);
+  }
+  assert.equal(total, 100);
+  assert.equal(creditTimes(recent, [9900, 9901, 9999], 0), 0);
+  assert.equal(creditTimes(recent, [9500], 0), 0);
+});
+test("score review keeps the last signal, rejects duplicates and closes exactly once", () => {
+  const g = create(1, 1, "normal", [{ meters: 100, seconds: 2 }]);
+  const p = join(g, "a", "A");
+  start(g);
+  advance(g, 3000, GRACE_MS);
+  const b = { seq: 1, run: g.run, segment: g.sequence, n: 2 };
+  advance(g, 2100, GRACE_MS);
+  assert.equal(g.checking, true);
+  assert.equal(g.results.length, 0);
+  assert.equal(tap(g, p, b, 2100, [1900, 1999]), 2);
+  assert.equal(tap(g, p, b, 2100, [1900, 1999]), 0);
+  assert.equal(tap(g, p, { ...b, seq: 2 }, 2100), 0);
+  assert.equal(tap(g, p, { ...b, seq: 3 }, 2100, [2000, 2001]), 0);
+  advance(g, 700, GRACE_MS);
+  assert.equal(g.phase, "results");
+  assert.equal(g.results[0].teams[0].d, 10);
+  assert.equal(tap(g, p, { ...b, seq: 4 }, 2800, [1999]), 0);
+  advance(g, 500, GRACE_MS);
+  assert.equal(g.results.length, 1);
+});
+test("pause and signal changes invalidate delayed input", () => {
+  const g = create(1, 1, "realistic"),
+    p = join(g, "a", "A");
+  start(g);
+  advance(g, 3000);
+  advance(g, 800);
+  const b = { seq: 1, run: g.run, segment: g.sequence, n: 1 };
+  pause(g);
+  pause(g);
+  assert.equal(tap(g, p, b, 900, [750]), 0);
+  assert.equal(tap(g, p, { ...b, seq: 2, segment: g.sequence }, 900, [750]), 0);
+  effect(g, "turbo");
+  assert.equal(tap(g, p, { ...b, seq: 3, segment: g.sequence }, 920, [900]), 1);
+  assert.equal(g.teams[0].d, 10);
 });

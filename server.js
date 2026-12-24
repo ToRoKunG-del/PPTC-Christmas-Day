@@ -1,4 +1,4 @@
-import { batchWait, MAX_WAIT, validCount } from "./taps.js";
+import { batchWait, MAX_WAIT, GRACE_MS, tapTimes, validCount } from "./taps.js";
 import express from "express";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
@@ -61,7 +61,10 @@ if (db) {
   if (game?.archived) game = null;
   if (game) game.mode ??= "realistic";
   if (game) game.rounds ??= defaultRounds();
-  if (game?.phase === "race") game.phase = "paused";
+  if (game?.phase === "race") {
+    if (game.checking) end(game);
+    else game.phase = "paused";
+  }
 }
 const queue = new Map();
 async function save() {
@@ -156,6 +159,34 @@ const hash = (s) => createHash("sha256").update(s).digest("hex");
 const online = new Map(),
   attempts = new Map();
 const user = (s) => game?.players.find((x) => x.key === s.data.key);
+// Measure RTT on the server. Keep the lowest-jitter clock sample fixed
+// during play so later network stalls cannot move a player's deadline.
+function probe(s) {
+  if (!s.connected || !s.data.key || s.data.probing) return;
+  s.data.probing = true;
+  const start = performance.now();
+  s.timeout(2000).emit("latency", (err, clientTime) => {
+    s.data.probing = false;
+    const now = performance.now();
+    if (err || !Number.isFinite(clientTime) || clientTime < 0) {
+      s.data.rtt = null;
+      return;
+    }
+    const rtt = now - start;
+    s.data.rtt = Math.round(rtt);
+    if (rtt > 1000) return;
+    if (s.data.offset == null ||
+        ((game?.phase !== "race" || game.elapsed < 0) && rtt < (s.data.best ?? Infinity))) {
+      s.data.offset = start + rtt / 2 - clientTime;
+      s.data.best = rtt;
+    }
+  });
+}
+function cutoff(s) {
+  if (game?.phase !== "race" || s.data.offset == null) return null;
+  return last + game.limit - game.elapsed - s.data.offset;
+}
+setInterval(() => { for (const s of online.values()) probe(s); }, 3000);
 function info() {
   if (!game) return { phase: "empty" };
   let {
@@ -177,6 +208,7 @@ function info() {
     round,
     capacity,
     teams: raceTeams(game),
+    checking: !!game.checking,
     mode: game.mode,
     roundCount: game.rounds.length,
     run,
@@ -199,6 +231,7 @@ function roster() {
       total,
       penalties,
       online: online.has(key),
+      rtt: online.get(key)?.data.rtt ?? null,
     })) || []
   );
 }
@@ -222,6 +255,7 @@ function sendAll() {
           name: p.name,
           team: p.team,
           taps: p.taps || 0,
+          cutoff: cutoff(socket),
           total: p.total,
           frozen: p.frozen,
           penalty: p.penalty,
@@ -238,6 +272,8 @@ function drop(p) {
   }
 }
 function command(b) {
+  if (game?.checking && !["close", "create"].includes(b.action))
+    throw Error("กำลังตรวจสอบคะแนน");
   if (b.action === "create") {
     if (game && game.id !== b.previous) throw Error("ข้อมูลห้องเปลี่ยนแล้ว");
     const next = create(b.capacity, b.teams, b.mode, b.rounds);
@@ -266,6 +302,11 @@ function command(b) {
         if (b.action === "start" && game.players.length !== online.size)
           throw Error("ยังมีผู้เล่นออฟไลน์ กรุณาเชื่อมต่อใหม่");
         start(game, b.action === "practice");
+        last = performance.now();
+        for (const socket of online.values()) {
+          socket.data.best = Infinity;
+          probe(socket);
+        }
         break;
       case "resize":
         if (
@@ -285,6 +326,7 @@ function command(b) {
       }
       case "pause":
         pause(game);
+        last = performance.now();
         break;
       case "end":
         end(game);
@@ -361,6 +403,7 @@ io.on("connection", (s) => {
       }
       s.data.key = p.key;
       online.set(key, s);
+      probe(s);
       dirty = true;
       cb(null, p.seq || 0);
       sendAll();
@@ -368,18 +411,18 @@ io.on("connection", (s) => {
       cb(e.message);
     }
   });
-  // Keep at most two packets per connection in arrival order, even when
-  // jitter makes the next one arrive before a delayed timer fires.
+  // Bounded FIFO per player. Timestamped packets can drain together without
+  // competing for arrival-time slots when a stalled connection recovers.
   const pending = [];
   function drainTaps() {
     while (pending.length) {
-      const { room, player, b, cb, deadline } = pending[0];
+      const { room, player, b, cb, deadline, times } = pending[0];
       let count = 0;
       if (game === room && s.connected && user(s) === player) {
         const now = performance.now();
         const clock = room.elapsed + now - last;
         if (
-          room.phase === "race" && room.elapsed >= 0 &&
+          !times && !room.checking && room.phase === "race" && room.elapsed >= 0 &&
           b.run === room.run && b.segment === room.sequence &&
           b.seq > player.seq && player.frozen <= room.elapsed &&
           !["warn", "red"].includes(room.signal)
@@ -391,7 +434,7 @@ io.on("connection", (s) => {
             return;
           }
         }
-        count = tap(room, player, b, clock);
+        count = tap(room, player, b, clock, times);
       }
       pending.shift();
       if (typeof cb === "function") cb(count);
@@ -401,12 +444,17 @@ io.on("connection", (s) => {
     const player = game && s.data.key && user(s);
     if (
       !player || !Number.isSafeInteger(b?.seq) || !validCount(b.n) ||
-      pending.length >= 2
+      pending.length >= 8 || game.phase !== "race" ||
+      b.run !== game.run || b.segment !== game.sequence ||
+      b.seq <= (pending.at(-1)?.b.seq ?? player.seq)
     ) {
       if (typeof cb === "function") cb(0);
       return;
     }
-    pending.push({ room: game, player, b, cb, deadline: performance.now() + MAX_WAIT + 2 });
+    const now = performance.now();
+    const times = b.times === undefined ? null :
+      tapTimes(b, cutoff(s), game.limit, game.elapsed + now - last);
+    pending.push({ room: game, player, b, cb, times, deadline: now + MAX_WAIT + 2 });
     if (pending.length === 1) drainTaps();
   });
   s.on("disconnect", () => {
@@ -425,8 +473,9 @@ setInterval(() => {
   if (!game) return;
   if (game.phase === "race") {
     const seq = game.sequence;
-    advance(game, dt);
-    if (game.phase !== "race" || seq !== game.sequence) {
+    const checking = game.checking;
+    advance(game, dt, GRACE_MS);
+    if (game.phase !== "race" || seq !== game.sequence || checking !== game.checking) {
       save();
       sendAll();
       lastSend = now;
@@ -449,7 +498,7 @@ setInterval(() => {
   for (const [ip, a] of attempts) if (a.until < Date.now()) attempts.delete(ip);
 }, 60000);
 process.on("SIGTERM", async () => {
-  if (game?.phase === "race") pause(game);
+  if (game?.phase === "race") game.checking ? end(game) : pause(game);
   await save();
   process.exit();
 });

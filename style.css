@@ -453,6 +453,39 @@ nav a:hover {
 }
 .player span {
   overflow-wrap: anywhere;
+  text-align: left;
+  flex: 1;
+}
+.netSummary {
+  margin: 14px 0 8px;
+  font-size: 16px;
+  color: #e6f6ff;
+}
+.player .net {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  background: #081f40;
+  color: #b9d5f3;
+  font-variant-numeric: tabular-nums;
+}
+.net.good { color: #84f5cc; }
+.net.fair { color: #ffe588; }
+.net.poor, .net.offline { color: #ffadb5; }
+.statusLight[data-light="checking"], #tap[data-light="checking"] {
+  background: #ffdf73;
+  color: #122444;
+}
+@media (max-width: 620px) {
+  .player {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .player .net {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 .teams p,
 #database {

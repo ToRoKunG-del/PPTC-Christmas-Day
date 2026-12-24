@@ -1,4 +1,4 @@
-import { TAP_LIMIT, BATCH_MS, MAX_BATCH, credit } from "./taps.js";
+import { TAP_LIMIT, BATCH_MS, MAX_BATCH, RUSH_MS, credit } from "./taps.js";
 import { updateTrack, preview, preloadField } from "./motion.js";
 import { TEAM_SIZE, MAX_TEAMS, LANES, metersPerTap } from "./teams.js";
 import { createSound } from "./sound.js";
@@ -65,10 +65,13 @@ let state,
   active = false,
   auto = false,
   seq = 0,
-  buf = 0,
+  buf = [],
+  stopTimer,
+  rushTimer,
   toastTimer,
   hostOK = false;
 const labels = {
+  checking: "ตรวจคะแนน",
   ready: "เตรียมตัว",
   go: "กดเลย!",
   warn: "เตรียมหยุด",
@@ -95,7 +98,7 @@ function modePicker(current, title) {
         <span><b>${name}</b><small>${detail}</small></span></label>`
     ).join("")}</fieldset>`;
 }
-const phase = (s) => (s.phase === "paused" ? "paused" : s.signal);
+const phase = (s) => s.checking ? "checking" : (s.phase === "paused" ? "paused" : s.signal);
 const seconds = (ms) => Math.max(0, Math.ceil(ms / 1000));
 const clock = (ms) =>
   Math.floor(seconds(ms) / 60) +
@@ -350,6 +353,13 @@ function config() {
     else create();
   };
 }
+function connectionBadge(p) {
+  if (!p.online) return '<small class="net offline">ออฟไลน์</small>';
+  if (p.rtt == null) return '<small class="net waiting">รอวัด</small>';
+  const level = p.rtt < 150 ? "good" : p.rtt < 300 ? "fair" : "poor";
+  const label = { good: "ดี", fair: "ปานกลาง", poor: "ช้า" }[level];
+  return `<small class="net ${level}">${label} ${p.rtt} ms</small>`;
+}
 function adminView(s) {
   if (view === "config" && main.querySelector("form.setup")) return;
   if (s.phase === "empty") {
@@ -357,7 +367,7 @@ function adminView(s) {
     config();
     return;
   }
-  const k = [s.id, s.phase, s.round, s.capacity, s.mode, JSON.stringify(s.rounds)].join("-");
+  const k = [s.id, s.phase, s.checking, s.round, s.capacity, s.mode, JSON.stringify(s.rounds)].join("-");
   if (view !== k) {
     view = k;
     main.className = "control";
@@ -372,6 +382,8 @@ function adminView(s) {
   ${
     lobby
       ? `<button data-act="practice">ซ้อม 15 วิ</button><button class="red" data-act="start">เริ่มรอบ 1</button>`
+      : s.checking
+        ? '<strong role="status">กำลังตรวจสอบคะแนน…</strong>'
       : racing
         ? `<strong id="phase"></strong><button data-act="pause">${s.phase === "race" ? "หยุดชั่วคราว" : "เล่นต่อ"}</button><button class="red" id="end">จบรอบ</button>`
         : next
@@ -379,8 +391,9 @@ function adminView(s) {
           : "<strong>จบการแข่งขัน</strong>"
   }</div>
   ${lobby ? `<div class="bar">ปรับจำนวนผู้เล่น <input id="adjust" type="number" min="${s.teams.length}" max="${s.teams.length * TEAM_SIZE}" value="${s.capacity}"><button id="resize">บันทึก</button><small>สูงสุดทีมละ ${TEAM_SIZE} คน • แตะชื่อเพื่อนำออกก่อนเริ่ม</small></div>` : ""}
-  ${s.phase === "race" && s.mode !== "normal" ? `<div class="bar">สั่งเหตุการณ์ ${["red", "turbo", "gift", "storm", "go"].map((name) => `<button data-event="${name}">${labels[name]}</button>`).join("")}</div>` : ""}
+  ${!s.checking && s.phase === "race" && s.mode !== "normal" ? `<div class="bar">สั่งเหตุการณ์ ${["red", "turbo", "gift", "storm", "go"].map((name) => `<button data-event="${name}">${labels[name]}</button>`).join("")}</div>` : ""}
   ${racing ? `<div class="raceLegend">${standingsLabel(s)}</div><div class="arena" aria-label="สนามแข่งสด"></div>` : ""}
+  <div class="netSummary" id="netSummary"></div>
   <div class="teams" id="grid"></div><div id="history"></div>`;
     $("#closeRoom").onclick = () => confirmAction("ปิดห้องและเก็บผลการแข่งขัน? ผู้เล่นทั้งหมดจะออกจากห้อง", () => command("close"));
     $("#new").onclick = () => {
@@ -416,6 +429,9 @@ function adminView(s) {
     $("#phase").textContent =
       `${roundLabel(s)} • ${s.target} ม. • ${modeName(s.mode)} • ${labels[phase(s)]} • ${clock(s.limit - Math.max(0, s.elapsed))}`;
   updateTrack($(".arena"),s);
+  const slow = s.players.filter(p => p.online && p.rtt >= 300).length;
+  const waiting = s.players.filter(p => p.online && p.rtt == null).length;
+  $("#netSummary").textContent = `เครือข่ายผู้เล่น • ช้า ${slow} คน • รอวัด ${waiting} คน • ออฟไลน์ ${s.count - s.online} คน`;
   const markup = s.teams
     .map(
       (
@@ -426,7 +442,7 @@ function adminView(s) {
    .filter((p) => p.team === t.i)
    .map(
      (p) =>
-       `<button class="player" data-id="${p.id}" ${s.phase === "lobby" ? "" : "disabled"}><span>${p.online ? "●" : "○"} ${p.name}</span> ${p.total}</button>`,
+       `<button class="player" data-id="${p.id}" ${s.phase === "lobby" ? "" : "disabled"}><span>${p.name}</span>${connectionBadge(p)}<b>${p.total}</b></button>`,
    )
    .join("")}</section>`,
     )
@@ -485,6 +501,7 @@ function track(s) {
   updateTrack($(".arena"),s);
 }
 function cue(s, sig) {
+  if (sig === "checking") return "กำลังตรวจสอบคะแนน…";
   if (s.mode === "normal" && sig === "go") return "กดต่อเนื่องจนถึงเส้นชัย!";
   return {
     ready: "มองสัญญาณให้ดี",
@@ -500,12 +517,13 @@ function cue(s, sig) {
   }[sig];
 }
 function flush() {
-  if (!buf || !socket.connected || !state?.me) {
-    buf = 0;
+  if (!buf.length || !socket.connected || !state?.me) {
+    buf = [];
     return;
   }
-  const b = { run: state.run, segment: state.sequence, seq: ++seq, n: buf };
-  buf = 0;
+  const b = { run: state.run, segment: state.sequence, seq: ++seq, n: buf.length };
+  if (Number.isFinite(state.me.cutoff)) b.times = buf;
+  buf = [];
   socket.timeout(650).emit("tap", b, (err) => {
     if (
       err &&
@@ -518,6 +536,18 @@ function flush() {
   });
 }
 setInterval(flush, BATCH_MS);
+function scheduleCutoff(s) {
+  clearTimeout(stopTimer);
+  clearTimeout(rushTimer);
+  if (!s.me || s.phase !== "race" || s.checking || !Number.isFinite(s.me.cutoff)) return;
+  const left = s.me.cutoff - performance.now();
+  if (left > RUSH_MS) rushTimer = setTimeout(flush, left - RUSH_MS);
+  else flush();
+  stopTimer = setTimeout(() => {
+    flush();
+    if (state === s) player({ ...s, checking: true, elapsed: s.limit });
+  }, Math.max(0, left));
+}
 const demoRecent = [];
 function push() {
   const btn = $("#tap");
@@ -526,8 +556,11 @@ function push() {
     if (!credit(demoRecent, 1, performance.now())) return;
     demoTap();
   } else {
-    if (!socket.connected || state?.phase !== "race") return;
-    buf = Math.min(buf + 1, MAX_BATCH);
+    if (!socket.connected || state?.phase !== "race" || state.checking) return;
+    const at = performance.now(), cutoff = state.me.cutoff;
+    if (Number.isFinite(cutoff) && at >= cutoff) return;
+    if (buf.length < MAX_BATCH) buf.push(at);
+    if (Number.isFinite(cutoff) && cutoff - at <= RUSH_MS) flush();
   }
   sound.tap();
   if (!document.body.classList.contains("staticRace") && btn.dataset.light !== "red") {
@@ -595,7 +628,7 @@ function player(s) {
     return;
   }
   const sig =
-    s.phase === "paused"
+    s.checking ? "checking" : s.phase === "paused"
       ? "paused"
       : t.finish != null
         ? "done"
@@ -620,11 +653,11 @@ function player(s) {
   }
   $("#position span").textContent = "อันดับ " + (t.rank || "–") + "/" + s.teams.length;
   $("#tap").dataset.light = sig;
-  $("#tap").disabled = ["ready", "warn", "paused", "freeze", "done"].includes(
+  $("#tap").disabled = ["checking", "ready", "warn", "paused", "freeze", "done"].includes(
     sig,
   );
   const symbol = sig === "ready" ? seconds(-s.elapsed) : { go: "TAP!", red: "STOP", turbo: "×2", gift: "TAP!", storm: "TAP!", freeze: seconds(s.me.frozen - s.elapsed), paused: "II", warn: "!", done: "✓" }[sig];
-  const caption = `<span>${symbol}</span>${labels[sig]}`;
+  const caption = `<span>${sig === "checking" ? "…" : symbol}</span>${labels[sig]}`;
   if ($("#tap").innerHTML !== caption) $("#tap").innerHTML = caption;
   $("#guide").textContent =
     sig === "gift"
@@ -699,6 +732,7 @@ function render(s) {
 socket.on("track", frame => {
   if(admin && hostOK && state?.run === frame.run && state.phase === "race") updateTrack($(".arena"),frame)
 });
+socket.on("latency", reply => reply(performance.now()));
 socket.on("state", (s) => {
   if (!display && !admin && !s.me) return;
   if (
@@ -706,8 +740,10 @@ socket.on("state", (s) => {
     s.sequence !== state?.sequence ||
     s.phase !== state?.phase
   )
-    buf = 0;
+    buf = [];
+  if (s.checking && buf.length) flush();
   state = s;
+  scheduleCutoff(s);
   render(s);
   sound.state(s);
 });
@@ -730,7 +766,9 @@ socket.on("disconnect", () => {
   $("#status").textContent = "เชื่อมต่อใหม่…";
   $("#status").className = "";
   active = false;
-  buf = 0;
+  clearTimeout(stopTimer);
+  clearTimeout(rushTimer);
+  buf = [];
   hostOK = false;
   if ($("#tap")) $("#tap").disabled = true;
 });

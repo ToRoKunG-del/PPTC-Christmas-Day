@@ -1,4 +1,4 @@
-import { credit, validCount } from "./taps.js";
+import { credit, creditTimes, validCount } from "./taps.js";
 import { randomUUID, randomInt } from "node:crypto";
 import { names, points, TEAM_SIZE, MAX_TEAMS, ranks, metersPerTap } from "./teams.js";
 export { names, points, order, ranks } from "./teams.js";
@@ -136,6 +136,8 @@ export function start(g, practice = false) {
     phase: "race",
     run: randomUUID(),
     elapsed: -3000,
+    checking: false,
+    resumeAt: 0,
     signal: "ready",
     from: -3000,
     until: 0,
@@ -169,6 +171,10 @@ export function pause(g) {
   // Include taps accepted since the last simulation tick in the frozen order.
   if (g.phase === "race") ranks(g.teams);
   g.phase = g.phase === "race" ? "paused" : "race";
+  if (g.phase === "race") {
+    g.resumeAt = Math.max(0, g.elapsed);
+    g.sequence++;
+  }
 }
 function schedule(g) {
   const x = g.elapsed;
@@ -240,7 +246,7 @@ export function effect(g, name) {
   g.manual = { name, end: g.elapsed + (name === "red" ? 4500 : 5000) };
   signal(g);
 }
-export function tap(g, p, b, clock = g.elapsed) {
+export function tap(g, p, b, clock = g.elapsed, times = null) {
   if (
     !p ||
     g.phase !== "race" ||
@@ -255,6 +261,9 @@ export function tap(g, p, b, clock = g.elapsed) {
     x = g.elapsed;
   if (t.finish != null || x < 0 || p.frozen > x || b.segment !== g.sequence)
     return 0;
+  const earliest = Math.max(0, p.frozen, g.from, g.resumeAt || 0);
+  if (times ? !times.some(at => at >= earliest && at < g.limit) : clock >= g.limit || g.checking)
+    return 0;
   if (g.signal === "red") {
     if (x - g.from >= 400 && !p.penalty) {
       p.penalty = true;
@@ -263,7 +272,9 @@ export function tap(g, p, b, clock = g.elapsed) {
     return 0;
   }
   if (g.signal === "warn") return 0;
-  const n = credit(p.recent, b.n, clock);
+  const n = times
+    ? creditTimes(p.recent, times.filter(at => at < g.limit), earliest)
+    : credit(p.recent, b.n, clock);
   if (n <= 0) return 0;
   p.taps += n;
   if (g.round) p.total += n;
@@ -282,7 +293,7 @@ export function tap(g, p, b, clock = g.elapsed) {
   }
   if (t.d >= g.target) {
     t.d = g.target;
-    t.finish = x;
+    t.finish = Math.min(x, g.limit);
   }
   return n;
 }
@@ -298,6 +309,7 @@ export function raceTeams(g) {
 }
 export function end(g) {
   ensure(["race", "paused"].includes(g.phase), "ไม่มีรอบที่กำลังแข่ง");
+  g.checking = false;
   ranks(g.teams);
   if (!g.round) {
     g.phase = "lobby";
@@ -318,14 +330,17 @@ export function end(g) {
   g.phase = "results";
   g.signal = "";
 }
-export function advance(g, dt) {
+export function advance(g, dt, grace = 0) {
   if (g.phase !== "race") return;
   g.elapsed += dt;
-  if (
-    g.elapsed >= g.limit ||
-    g.teams.every((t) => t.finish != null || !t.count)
-  )
-    return end(g);
+  if (g.checking || g.elapsed >= g.limit ||
+      g.teams.every((t) => t.finish != null || !t.count)) {
+    if (!g.checking) g.reviewEnd = Math.min(g.elapsed, g.limit) + grace;
+    if (g.elapsed >= g.reviewEnd) return end(g);
+    g.checking = true;
+    ranks(g.teams);
+    return;
+  }
   signal(g);
   ranks(g.teams);
 }
