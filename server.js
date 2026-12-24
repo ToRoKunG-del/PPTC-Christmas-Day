@@ -105,6 +105,16 @@ app.use((req, res, next) => {
   });
   next();
 });
+const entry = "https://torokung-del.github.io/PPTC-Christmas-Day/";
+// Only the public game shell and the existing non-sensitive status are
+// readable from the independent launch page. No CORS for player data.
+app.get(["/healthz", "/admin", "/display", "/play"], (req, res, next) => {
+  res.vary("Origin");
+  if (req.get("Origin") === new URL(entry).origin)
+    res.set("Access-Control-Allow-Origin", req.get("Origin"));
+  if (req.path === "/healthz") res.set("Cache-Control", "no-store");
+  next();
+});
 app.get("/healthz", (req, res) =>
   res.json({ ok: true, storage: healthy ? "ready" : db ? "retry" : "memory" }),
 );
@@ -126,15 +136,14 @@ for (const f of ["kanit", "lilita-one"])
   );
 app.get("/join.svg", async (req, res) => {
   if (!game || game.phase !== "lobby") return res.sendStatus(404);
-  const origin =
-    process.env.RENDER_EXTERNAL_URL ||
-    process.env.PUBLIC_URL ||
+  const origin = process.env.RENDER_EXTERNAL_URL || process.env.PUBLIC_URL ||
     "http://localhost:" + port;
+  const joinPage = process.env.RENDER ? entry : origin + "/play";
   res
     .type("svg")
     .set("Cache-Control", "no-store")
     .send(
-      await QRCode.toString(origin + "/play?room=" + game.code, {
+      await QRCode.toString(joinPage + "?room=" + game.code, {
         type: "svg",
         margin: 2,
       }),

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test race.test.js",
+    "test": "node --test race.test.js launch.test.js",
     "load": "node load.js"
   },
   "dependencies": {
