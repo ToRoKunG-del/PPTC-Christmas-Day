@@ -93,8 +93,16 @@ try {
       screen.state.mode === "normal" &&
       players.every((s) => s.state?.mode === "normal"),
   );
+  const team = players[0].state.me.team;
+  const mate = players.slice(1).find(s => s.state.me.team === team);
+  players[0].disconnect();
+  await check(() => screen.state.online === 79);
+  players[0] = socket();
+  assert.equal(await players[0].emitWithAck("enter", details[0]), null);
+  await check(() => screen.state.online === 80);
   assert.equal(await cmd("start"), null);
   await check(() => players.every((s) => s.state?.signal === "go"));
+  assert.equal(players[0].state.me.team, team);
   await check(() => a.state.players.every((p) => Number.isFinite(p.rtt)));
   assert.ok(players.every((s) => Number.isFinite(s.state.me.cutoff)));
   assert.ok(
@@ -138,25 +146,36 @@ try {
   await check(() => screen.state.teams[challenger.i].slot === 0);
   assert.equal(screen.state.teams[challenger.i].rank, 1);
   assert.equal(screen.state.teams.filter((t) => t.slot < 8).length, 8);
-  assert.equal(await cmd("pause"), null);
   players[0].disconnect();
-  const replacement = socket();
-  assert.equal(await replacement.emitWithAck("enter", details[0]), null);
-  await check(() => replacement.state?.me?.taps === 100);
+  await check(() => screen.state.online === 79);
+  const before = screen.state.teams[team].d;
+  assert.equal(await mate.emitWithAck("tap", {
+    seq: 42, n: 1, segment: mate.state.sequence, run: mate.state.run,
+  }), 1);
+  await check(() => screen.state.teams[team].d === before + 1);
+  assert.equal(screen.state.phase, "race");
+  assert.equal(screen.state.teams[team].count, 5);
+  assert.equal(await cmd("pause"), null);
   await cmd("end");
   await check(() => screen.state?.phase === "results");
   assert.equal(await cmd("mode", { mode: "realistic" }), null);
-  await check(
-    () =>
-      screen.state.mode === "realistic" &&
-      replacement.state.mode === "realistic",
-  );
+  await check(() => screen.state.mode === "realistic");
   assert.equal(a.state.results[0].mode, "normal");
   assert.equal(
     await cmd("rounds", { rounds: [rounds[0], { meters: 123, seconds: 2 }] }),
     null,
   );
   assert.equal(await cmd("start"), null);
+  const replacement = mate;
+  await check(() => replacement.state?.round === 2);
+  assert.equal(replacement.state.teams[team].count, 4);
+  assert.equal(replacement.state.teams[team].baseCount, 5);
+  assert.equal(replacement.state.count, 79);
+  assert.equal(replacement.state.capacity, 79);
+  assert.ok(await socket().emitWithAck("enter", details[0]));
+  assert.equal(replacement.state.me.team, team);
+  assert.equal(replacement.state.me.taps, 0);
+  assert.equal(replacement.state.mode, "realistic");
   await check(
     () =>
       screen.state?.round === 2 &&

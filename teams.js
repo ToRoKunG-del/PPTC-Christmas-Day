@@ -1,6 +1,6 @@
 // Shared by the server, the live race screens and the offline preview.
 export const TEAM_SIZE = 5;
-// A team gains five metres when every member taps once at normal speed.
+// Use the roster size before the first round's offline removals.
 export function metersPerTap(count, signal = "go") {
   if (!count) return 0;
   const multiplier = signal === "turbo" ? 2 : signal === "storm" ? 0.5 : 1;
@@ -50,6 +50,7 @@ export const points = [100, 80, 60, 50, 40, 30, 20, 10, 8, 7, 6, 5, 4, 3, 2, 1];
 // Equal distances use the photo finish time, then preserve the previous
 // lane positions without breaking shared ranks. Never reorder team IDs.
 export const order = (a, b) =>
+  Number(a.count === 0) - Number(b.count === 0) ||
   Math.round(b.d * 1e6) - Math.round(a.d * 1e6) ||
   (a.finish ?? Infinity) - (b.finish ?? Infinity) ||
   0;

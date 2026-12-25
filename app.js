@@ -431,7 +431,16 @@ function adminView(s) {
   updateTrack($(".arena"),s);
   const slow = s.players.filter(p => p.online && p.rtt >= 300).length;
   const waiting = s.players.filter(p => p.online && p.rtt == null).length;
-  $("#netSummary").textContent = `เครือข่ายผู้เล่น • ช้า ${slow} คน • รอวัด ${waiting} คน • ออฟไลน์ ${s.count - s.online} คน`;
+  const offline = s.count - s.online;
+  const startButton = $('[data-act="start"]');
+  if (startButton)
+    startButton.textContent = `เริ่มรอบ ${s.round + 1}` +
+      (offline && s.online ? ` • นำออก ${offline} คน` : "");
+  const hint = !offline ? "" : startButton
+    ? !s.online ? " • รอผู้เล่นออนไลน์อย่างน้อย 1 คน"
+      : " • เมื่อเริ่มรอบ ผู้ที่ยังออฟไลน์จะถูกนำออกจากห้อง ระยะต่อกดคงเดิม"
+    : ["race", "paused"].includes(s.phase) ? " • แข่งต่อได้ ระยะต่อกดคงเดิม" : "";
+  $("#netSummary").textContent = `เครือข่ายผู้เล่น • ช้า ${slow} คน • รอวัด ${waiting} คน • ออฟไลน์ ${offline} คน${hint}`;
   const markup = s.teams
     .map(
       (
@@ -663,13 +672,13 @@ function player(s) {
     sig === "gift"
       ? t.won
         ? "ปลดล็อกแล้ว +30 ม."
-        : `ของขวัญ ${t.gift} / ${10 * t.count} ครั้ง`
+        : `ของขวัญ ${t.gift} / ${10 * (t.baseCount ?? t.count)} ครั้ง`
       : s.me.penalty
         ? "กดตอนแดง ติดน้ำแข็งรอบถัดไป 2 วิ"
         : cue(s, sig);
   const limitLabel = " • สูงสุด " + TAP_LIMIT + " ครั้ง/วินาที";
   const rate = ["go", "turbo", "storm", "gift"].includes(sig)
-    ? " • " + tapRate(t.count, sig)
+    ? " • " + tapRate(t.baseCount ?? t.count, sig)
     : "";
   $("#personal").textContent = studentDemo
     ? "ลองกด " + s.me.taps + " ครั้ง • ไม่บันทึกคะแนน" + rate + limitLabel

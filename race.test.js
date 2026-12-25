@@ -25,6 +25,43 @@ import {
   setMode,
   setRounds,
 } from "./race.js";
+test("scored starts drop only offline seats and lock original rates across rounds", () => {
+  const g = create(9, 2, "normal");
+  for (let i = 0; i < 9; i++) join(g, String(i), "P" + i);
+  const before = structuredClone(g);
+  assert.throws(() => start(g, false, new Set()), /ออนไลน์/);
+  assert.deepEqual(g, before);
+  const online = new Set();
+  for (const t of g.teams)
+    for (const p of g.players.filter(p => p.team === t.i).slice(1)) online.add(p.key);
+  start(g, true, online);
+  assert.equal(g.players.length, 9);
+  end(g);
+  start(g, false, online);
+  assert.equal(g.players.length, 7);
+  assert.equal(g.capacity, 7);
+  advance(g, 3001);
+  for (const t of g.teams) {
+    const p = g.players.find(p => p.team === t.i);
+    assert.equal(t.baseCount, before.teams[t.i].count);
+    assert.equal(t.count, t.baseCount - 1);
+    tap(g, p, { seq: 1, n: 1, run: g.run, segment: g.sequence });
+    assert.equal(t.d, 5 / t.baseCount);
+  }
+  end(g);
+  const saved = JSON.parse(JSON.stringify(g));
+  const solo = saved.players.find(p => saved.teams[p.team].baseCount === 5);
+  const empty = saved.teams[1 - solo.team];
+  const score = empty.score;
+  start(saved, false, new Set([solo.key]));
+  assert.equal(saved.teams[solo.team].baseCount, 5);
+  assert.equal(empty.count, 0);
+  end(saved);
+  assert.equal(empty.score, score);
+  assert.equal(empty.earned, 0);
+  assert.equal(saved.teams[solo.team].rank, 1);
+  assert.deepEqual(saved.results[0], g.results[0]);
+});
 test("single custom round, practice isolation, exact finish and no double score", () => {
   const g = create(1, 1, "normal", [{ meters: 7, seconds: 35 }]);
   const p = join(g, 0, "A");

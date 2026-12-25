@@ -119,7 +119,7 @@ export function remove(g, id) {
   g.teams[p.team].count--;
   g.players = g.players.filter((x) => x !== p);
 }
-export function start(g, practice = false) {
+export function start(g, practice = false, online = null) {
   ensure(
     canConfigure(g) && (!practice || g.phase === "lobby"),
     "ยังเริ่มรอบใหม่ไม่ได้",
@@ -128,7 +128,20 @@ export function start(g, practice = false) {
     g.players.length > 0 && (practice || g.players.length === g.capacity),
     "รอผู้เล่นให้ครบ หรือปรับจำนวนก่อนเริ่ม",
   );
-  if (!practice) g.round++;
+  if (!practice) {
+    // Check the live connections only at the start of a scored round.
+    // Keep the original tap rates even across subsequent rounds and restarts.
+    const entrants = online ? g.players.filter(p => online.has(p.key)) : g.players;
+    ensure(entrants.length, "รอผู้เล่นออนไลน์อย่างน้อย 1 คน");
+    for (const t of g.teams) {
+      t.baseCount ??= t.count;
+      t.count = 0;
+    }
+    for (const p of entrants) g.teams[p.team].count++;
+    g.players = entrants;
+    g.capacity = entrants.length;
+    g.round++;
+  }
   const course = practice
     ? { meters: 200, seconds: 15 }
     : g.rounds[g.round - 1];
@@ -280,12 +293,13 @@ export function tap(g, p, b, clock = g.elapsed, times = null) {
   if (g.round) p.total += n;
   // All gains, including storm, are multiples of 1 / (2 * count) metres.
   // Snap to that exact grid so nine solo taps on a three-player team reach 15.
-  const scale = 2 * t.count;
-  const gain = n * metersPerTap(t.count, g.signal);
+  const count = t.baseCount ?? t.count;
+  const scale = 2 * count;
+  const gain = n * metersPerTap(count, g.signal);
   t.d = Math.round((t.d + gain) * scale) / scale;
   if (g.signal === "gift" && !t.won) {
     t.gift += n;
-    if (t.gift >= 10 * t.count) {
+    if (t.gift >= 10 * count) {
       t.d += 30;
       t.won = true;
       t.bonusAt = x;
@@ -317,7 +331,7 @@ export function end(g) {
     return;
   }
   for (const t of g.teams) {
-    t.earned =
+    t.earned = !t.count ? 0 :
       points[t.rank - 1] *
       (g.rounds.length > 1 && g.round === g.rounds.length ? 2 : 1);
     t.score += t.earned;

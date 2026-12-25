@@ -108,7 +108,7 @@ function describe(t, s) {
       : sig === "gift"
         ? t.won
           ? "รับโบนัสแล้ว"
-          : `ของขวัญ ${t.gift}/${t.count * 10}`
+          : `ของขวัญ ${t.gift}/${(t.baseCount ?? t.count) * 10}`
         : labels[sig];
 
   return {

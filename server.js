@@ -308,9 +308,7 @@ function command(b) {
         break;
       case "practice":
       case "start":
-        if (b.action === "start" && game.players.length !== online.size)
-          throw Error("ยังมีผู้เล่นออฟไลน์ กรุณาเชื่อมต่อใหม่");
-        start(game, b.action === "practice");
+        start(game, b.action === "practice", online);
         last = performance.now();
         for (const socket of online.values()) {
           socket.data.best = Infinity;
