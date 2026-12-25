@@ -433,9 +433,13 @@ function adminView(s) {
   const waiting = s.players.filter(p => p.online && p.rtt == null).length;
   const offline = s.count - s.online;
   const startButton = $('[data-act="start"]');
-  if (startButton)
-    startButton.textContent = `เริ่มรอบ ${s.round + 1}` +
-      (offline && s.online ? ` • นำออก ${offline} คน` : "");
+  if (startButton) {
+    startButton.disabled = !s.online;
+    startButton.textContent = s.online
+      ? `เริ่มรอบ ${s.round + 1} • แข่ง ${s.online} คน` +
+        (offline ? ` • นำออก ${offline} คน` : "")
+      : "รอผู้เล่นออนไลน์";
+  }
   const hint = !offline ? "" : startButton
     ? !s.online ? " • รอผู้เล่นออนไลน์อย่างน้อย 1 คน"
       : " • เมื่อเริ่มรอบ ผู้ที่ยังออฟไลน์จะถูกนำออกจากห้อง ระยะต่อกดคงเดิม"

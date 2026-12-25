@@ -25,6 +25,37 @@ import {
   setMode,
   setRounds,
 } from "./race.js";
+test("partly filled rooms start with the players online at the time of the command", () => {
+  for (const mode of ["normal", "realistic"]) {
+    const g = create(59, 12, mode);
+    assert.throws(() => start(g, false, new Set()), /ออนไลน์/);
+    for (let i = 0; i < 56; i++) join(g, String(i), "P" + i);
+    const roster = structuredClone(g);
+    const online = new Set(g.players.slice(0, 7).map(p => p.key));
+    start(g, false, online);
+    assert.equal(g.round, 1);
+    assert.equal(g.capacity, 7);
+    assert.deepEqual(g.players.map(p => p.key), [...online]);
+    assert.deepEqual(g.teams.map(t => t.baseCount), roster.teams.map(t => t.count));
+    assert.equal(g.teams.reduce((sum, t) => sum + t.count, 0), 7);
+    end(g);
+    start(g, false, new Set(["0"]));
+    assert.equal(g.capacity, 1);
+    assert.equal(g.round, 2);
+    assert.equal(g.players[0].key, "0");
+  }
+});
+test("one online player can start an 80-seat room and finish despite empty teams", () => {
+  const g = create(80, 16, "normal", [{ meters: 5, seconds: 30 }]);
+  const p = join(g, "one", "One");
+  start(g, false, new Set([p.key]));
+  advance(g, 3001);
+  tap(g, p, { seq: 1, n: 1, run: g.run, segment: g.sequence });
+  advance(g, 100);
+  assert.equal(g.phase, "results");
+  assert.equal(g.teams[p.team].rank, 1);
+  assert.equal(g.teams.filter(t => t.earned > 0).length, 1);
+});
 test("scored starts drop only offline seats and lock original rates across rounds", () => {
   const g = create(9, 2, "normal");
   for (let i = 0; i < 9; i++) join(g, String(i), "P" + i);

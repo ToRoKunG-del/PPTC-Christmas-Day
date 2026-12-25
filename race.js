@@ -124,11 +124,10 @@ export function start(g, practice = false, online = null) {
     canConfigure(g) && (!practice || g.phase === "lobby"),
     "ยังเริ่มรอบใหม่ไม่ได้",
   );
-  ensure(
-    g.players.length > 0 && (practice || g.players.length === g.capacity),
-    "รอผู้เล่นให้ครบ หรือปรับจำนวนก่อนเริ่ม",
-  );
-  if (!practice) {
+  if (practice) {
+    ensure(g.players.length > 0, "รอผู้เล่นเข้าห้องอย่างน้อย 1 คน");
+  } else {
+    // Capacity limits lobby admission, not how many racers must start.
     // Check the live connections only at the start of a scored round.
     // Keep the original tap rates even across subsequent rounds and restarts.
     const entrants = online ? g.players.filter(p => online.has(p.key)) : g.players;
